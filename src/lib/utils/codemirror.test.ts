@@ -4,9 +4,28 @@ import { loadLanguageExtension } from './codemirror';
 
 describe('loadLanguageExtension', () => {
 	it.each([
-		'javascript', 'js', 'typescript', 'ts', 'python', 'py', 'json', 'html', 'xml',
-		'css', 'markdown', 'md', 'sql', 'java', 'cpp', 'c', 'rust', 'rs', 'go', 'php',
-		'yaml', 'yml'
+		'javascript',
+		'js',
+		'typescript',
+		'ts',
+		'python',
+		'py',
+		'json',
+		'html',
+		'xml',
+		'css',
+		'markdown',
+		'md',
+		'sql',
+		'java',
+		'cpp',
+		'c',
+		'rust',
+		'rs',
+		'go',
+		'php',
+		'yaml',
+		'yml'
 	])('loads a language extension for %s', async (lang) => {
 		expect(await loadLanguageExtension(lang)).toBeInstanceOf(LanguageSupport);
 	});
