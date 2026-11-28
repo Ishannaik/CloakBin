@@ -24,11 +24,11 @@ Creates a new encrypted paste.
 
 ```json
 {
-  "content": "string",
-  "expiry": "1h | 24h | 7d",
-  "salt": "string (optional)",
-  "burnAfterRead": "boolean (optional)",
-  "language": "string (optional)"
+	"content": "string",
+	"expiry": "1h | 24h | 7d",
+	"salt": "string (optional)",
+	"burnAfterRead": "boolean (optional)",
+	"language": "string (optional)"
 }
 ```
 
@@ -38,7 +38,7 @@ Creates a new encrypted paste.
 
 ```json
 {
-  "id": "string"
+	"id": "string"
 }
 ```
 
@@ -46,17 +46,17 @@ Creates a new encrypted paste.
 
 Errors are returned as JSON objects with an `error` field:
 
-| Code | Error body |
-| ---- | ---------------------------------------------------------- |
-| 400  | `{"error": "Invalid JSON in request body"}` |
-| 400  | `{"error": "Content must be a string"}` |
-| 400  | `{"error": "Content cannot be empty"}` |
-| 400  | `{"error": "Expiry must be one of: \"1h\", \"24h\", \"7d\""}` |
-| 400  | `{"error": "burnAfterRead must be a boolean"}` |
+| Code | Error body                                                       |
+| ---- | ---------------------------------------------------------------- |
+| 400  | `{"error": "Invalid JSON in request body"}`                      |
+| 400  | `{"error": "Content must be a string"}`                          |
+| 400  | `{"error": "Content cannot be empty"}`                           |
+| 400  | `{"error": "Expiry must be one of: \"1h\", \"24h\", \"7d\""}`    |
+| 400  | `{"error": "burnAfterRead must be a boolean"}`                   |
 | 413  | `{"error": "Content exceeds maximum size of <max bytes> bytes"}` |
-| 429  | `{"error": "Too many requests", "retryAfter": <seconds>}` |
-| 500  | `{"error": "<error message from result.error>"}` |
-| 500  | `{"error": "Internal server error"}` |
+| 429  | `{"error": "Too many requests", "retryAfter": <seconds>}`        |
+| 500  | `{"error": "<error message from result.error>"}`                 |
+| 500  | `{"error": "Internal server error"}`                             |
 
 ### Rate limits
 
@@ -78,10 +78,12 @@ string and does not check the ciphertext format.
 
 ## GET `/api/paste/[id]`
 
-Retrieves an encrypted paste by ID. This endpoint never deletes the paste,
-including for burn-after-read pastes. To consume a burn-after-read paste,
-use `POST /api/paste/[id]/burn` instead, which returns the content and deletes
-the paste in the same operation.
+Retrieves an encrypted paste by ID. This endpoint never deletes the paste.
+
+For burn-after-read pastes, `content` is `null`: this endpoint returns only
+their metadata. To read a burn-after-read paste, use
+`POST /api/paste/[id]/burn`, which returns the content and deletes the paste in
+the same operation.
 
 ### Request body
 
@@ -93,13 +95,13 @@ There is no request body.
 
 ```json
 {
-  "content": "string",
-  "createdAt": "YYYY-MM-DDTHH:mm:ss.sssZ",
-  "expiresAt": "YYYY-MM-DDTHH:mm:ss.sssZ",
-  "hasPassword": "boolean",
-  "salt": "string (omitted for passwordless pastes)",
-  "burnAfterRead": "boolean",
-  "language": "string"
+	"content": "string (null for burn-after-read pastes)",
+	"createdAt": "YYYY-MM-DDTHH:mm:ss.sssZ",
+	"expiresAt": "YYYY-MM-DDTHH:mm:ss.sssZ",
+	"hasPassword": "boolean",
+	"salt": "string (omitted for passwordless pastes)",
+	"burnAfterRead": "boolean",
+	"language": "string"
 }
 ```
 
@@ -107,14 +109,14 @@ There is no request body.
 
 Errors are returned as JSON objects with an `error` field:
 
-| Code | Error body |
-| ---- | ---------------------------------------------------------- |
-| 400  | `{"error": "Invalid paste ID"}` |
-| 404  | `{"error": "Paste not found"}` |
-| 404  | `{"error": "Paste has expired"}` |
+| Code | Error body                                                |
+| ---- | --------------------------------------------------------- |
+| 400  | `{"error": "Invalid paste ID"}`                           |
+| 404  | `{"error": "Paste not found"}`                            |
+| 404  | `{"error": "Paste has expired"}`                          |
 | 429  | `{"error": "Too many requests", "retryAfter": <seconds>}` |
-| 500  | `{"error": "<error message from result.error>"}` |
-| 500  | `{"error": "Internal server error"}` |
+| 500  | `{"error": "<error message from result.error>"}`          |
+| 500  | `{"error": "Internal server error"}`                      |
 
 ### Rate limits
 
@@ -142,13 +144,13 @@ There is no request body.
 
 ```json
 {
-  "content": "string",
-  "createdAt": "YYYY-MM-DDTHH:mm:ss.sssZ",
-  "expiresAt": "YYYY-MM-DDTHH:mm:ss.sssZ",
-  "hasPassword": "boolean",
-  "salt": "string (omitted for passwordless pastes)",
-  "burnAfterRead": "boolean",
-  "language": "string"
+	"content": "string",
+	"createdAt": "YYYY-MM-DDTHH:mm:ss.sssZ",
+	"expiresAt": "YYYY-MM-DDTHH:mm:ss.sssZ",
+	"hasPassword": "boolean",
+	"salt": "string (omitted for passwordless pastes)",
+	"burnAfterRead": "boolean",
+	"language": "string"
 }
 ```
 
@@ -156,13 +158,13 @@ There is no request body.
 
 Errors are returned as JSON objects with an `error` field:
 
-| Code | Error body |
-| ---- | ---------------------------------------------------------- |
-| 400  | `{"error": "Invalid paste ID"}` |
-| 404  | `{"error": "Paste not found"}` |
+| Code | Error body                                                |
+| ---- | --------------------------------------------------------- |
+| 400  | `{"error": "Invalid paste ID"}`                           |
+| 404  | `{"error": "Paste not found"}`                            |
 | 429  | `{"error": "Too many requests", "retryAfter": <seconds>}` |
-| 500  | `{"error": "<error message from result.error>"}` |
-| 500  | `{"error": "Internal server error"}` |
+| 500  | `{"error": "<error message from result.error>"}`          |
+| 500  | `{"error": "Internal server error"}`                      |
 
 ### Rate limits
 
@@ -189,8 +191,8 @@ There is no request body.
 
 ```json
 {
-  "ok": true,
-  "db": "memory | mongodb"
+	"ok": true,
+	"db": "memory | mongodb"
 }
 ```
 
@@ -198,8 +200,8 @@ There is no request body.
 
 ### Error codes
 
-| Code | Error body |
-| ---- | ---------------------------------------------------------- |
+| Code | Error body                                       |
+| ---- | ------------------------------------------------ |
 | 503  | `{"ok": false, "error": "database unavailable"}` |
 
 ### Rate limits

@@ -3,7 +3,7 @@
  *
  * Response:
  * Success: {
- *   content: string,
+ *   content: string | null,   // null for burn-after-read pastes; read those via POST /burn
  *   createdAt: string,
  *   expiresAt: string,
  *   hasPassword: boolean,
@@ -23,46 +23,33 @@ export const GET: RequestHandler = async ({ params }) => {
 
 		// Validate ID
 		if (!id || typeof id !== 'string' || id.trim().length === 0) {
-			return json(
-				{ error: 'Invalid paste ID' },
-				{ status: 400 }
-			);
+			return json({ error: 'Invalid paste ID' }, { status: 400 });
 		}
 
 		// Fetch paste from database
 		const result = await db.getPaste(id);
 
 		if (!result.success) {
-			return json(
-				{ error: result.error },
-				{ status: 500 }
-			);
+			return json({ error: result.error }, { status: 500 });
 		}
 
 		const paste = result.data;
 
 		// Check if paste exists
 		if (!paste) {
-			return json(
-				{ error: 'Paste not found' },
-				{ status: 404 }
-			);
+			return json({ error: 'Paste not found' }, { status: 404 });
 		}
 
 		// Check if paste has expired
 		if (new Date() > paste.expiresAt) {
-			return json(
-				{ error: 'Paste has expired' },
-				{ status: 404 }
-			);
+			return json({ error: 'Paste has expired' }, { status: 404 });
 		}
 
-		// Prepare response data
-		// NOTE: Burn-after-read pastes are NOT deleted here.
-		// The client shows a warning first, then calls POST /api/paste/[id]/burn
-		// which atomically deletes and returns the content.
+		// Burn-after-read pastes are neither deleted nor readable here: GET returns
+		// their metadata only, so the client can warn first. Their content comes only
+		// from POST /api/paste/[id]/burn, which deletes and returns it in one step.
 		const responseData = {
-			content: paste.content,
+			content: paste.burnAfterRead ? null : paste.content,
 			createdAt: paste.createdAt.toISOString(),
 			expiresAt: paste.expiresAt.toISOString(),
 			hasPassword: paste.hasPassword,
@@ -91,13 +78,9 @@ export const GET: RequestHandler = async ({ params }) => {
 			status: 200,
 			headers: responseHeaders
 		});
-
 	} catch (error) {
 		console.error('Error retrieving paste:', error);
-		return json(
-			{ error: 'Internal server error' },
-			{ status: 500 }
-		);
+		return json({ error: 'Internal server error' }, { status: 500 });
 	}
 };
 

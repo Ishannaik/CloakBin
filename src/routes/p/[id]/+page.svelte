@@ -8,18 +8,21 @@
 	import { oneDark } from '@codemirror/theme-one-dark';
 	import type { LanguageSupport } from '@codemirror/language';
 	import { loadLanguageExtension } from '$lib/utils/codemirror';
-	import {
-		dracula,
-		cobalt,
-		coolGlow,
-		amy,
-		bespin,
-		espresso,
-		noctisLilac
-	} from 'thememirror';
+	import { dracula, cobalt, coolGlow, amy, bespin, espresso, noctisLilac } from 'thememirror';
 	import { EditorView, lineNumbers } from '@codemirror/view';
 	import logo from '$lib/assets/logo.svg';
-	import { Lock, Copy, Plus, Check, Files, Share2, Key, Flame, Settings, TextSelect } from 'lucide-svelte';
+	import {
+		Lock,
+		Copy,
+		Plus,
+		Check,
+		Files,
+		Share2,
+		Key,
+		Flame,
+		Settings,
+		TextSelect
+	} from 'lucide-svelte';
 	import ShortcutsModal from '$lib/components/ShortcutsModal.svelte';
 
 	// OS detection for keyboard shortcut display
@@ -30,22 +33,39 @@
 	let content = $state('');
 	let fontSize = $state(loadFontSize());
 	let showShortcuts = $state(false);
-	let viewState = $state<'loading' | 'error' | 'success' | 'needKey' | 'needPassword' | 'burnWarning'>('loading');
+	let viewState = $state<
+		'loading' | 'error' | 'success' | 'needKey' | 'needPassword' | 'burnWarning'
+	>('loading');
 	let errorMessage = $state('');
 	let createdAt = $state<Date | null>(null);
 	let expiresAt = $state<Date | null>(null);
 	let copied = $state(false);
 	let shareCopied = $state(false);
 	let manualKey = $state('');
-	let encryptedContent = $state(''); // Store encrypted content for manual key entry
 	let pasteMetadata = $state<{ createdAt: string; expiresAt: string } | null>(null);
 	let passwordInput = $state('');
 	let selectAllAnnouncement = $state('');
 	let showBurnWarning = $state(false);
-	let pasteData = $state<{ content: string; hasPassword: boolean; salt?: string; burnAfterRead: boolean; createdAt: string; expiresAt: string; language?: string } | null>(null);
+	let pasteData = $state<{
+		// null for burn-after-read pastes: GET never returns their content
+		content: string | null;
+		hasPassword: boolean;
+		salt?: string;
+		burnAfterRead: boolean;
+		createdAt: string;
+		expiresAt: string;
+		language?: string;
+	} | null>(null);
+	// Ciphertext returned by /burn. The server copy is gone, so it is kept only in this
+	// component (never in storage) to let a wrong password or key be retried in this tab.
+	let burnedCiphertext = $state<string | null>(null);
+	const burnedNotice =
+		'This paste is already deleted from the server. It exists only in this tab now: closing or reloading the tab loses it.';
 	let detectedLanguage = $state('javascript');
 	let languageExtension = $state<LanguageSupport | null>(null);
-	let wrapLines = $state(typeof localStorage !== 'undefined' ? localStorage.getItem('cloakbin_wrap') !== '0' : true);
+	let wrapLines = $state(
+		typeof localStorage !== 'undefined' ? localStorage.getItem('cloakbin_wrap') !== '0' : true
+	);
 
 	function toggleWrap() {
 		wrapLines = !wrapLines;
@@ -150,14 +170,54 @@
 		goto('/');
 	}
 
-	// Decrypt with manual key
+	// One decrypt attempt at a time: after a burn, a slow failing attempt that settles after a
+	// successful one would otherwise replace the shown content with an error, and the paste is gone
+	let decrypting = $state(false);
+
 	async function decryptWithManualKey() {
-		if (!manualKey.trim() || !encryptedContent) return;
+		if (decrypting) return;
+		decrypting = true;
+		try {
+			await tryManualKey();
+		} finally {
+			decrypting = false;
+		}
+	}
+
+	async function decryptWithPassword() {
+		if (decrypting) return;
+		decrypting = true;
+		try {
+			await tryPassword();
+		} finally {
+			decrypting = false;
+		}
+	}
+
+	// Decrypt with manual key
+	async function tryManualKey() {
+		if (!manualKey.trim() || !pasteData) return;
+
+		const ciphertext = burnedCiphertext ?? pasteData.content;
+		if (ciphertext === null) {
+			// Burn paste not burned yet: only the key's format can be checked before the
+			// burn, then the reader confirms and the key is used on the /burn result.
+			try {
+				await base64ToKey(manualKey.trim());
+			} catch {
+				errorMessage = 'This is not a valid decryption key.';
+				return;
+			}
+			errorMessage = '';
+			viewState = 'burnWarning';
+			return;
+		}
 
 		try {
 			const key = await base64ToKey(manualKey.trim());
-			const decryptedContent = await decrypt(encryptedContent, key);
+			const decryptedContent = await decrypt(ciphertext, key);
 			content = decryptedContent;
+			burnedCiphertext = null;
 
 			if (pasteMetadata) {
 				createdAt = new Date(pasteMetadata.createdAt);
@@ -169,34 +229,41 @@
 			viewState = 'success';
 		} catch (error) {
 			console.error('Decryption failed:', error);
+			if (burnedCiphertext !== null) {
+				errorMessage = 'Wrong key. Try again.';
+				return;
+			}
 			errorMessage = 'Failed to decrypt. Invalid key?';
 			viewState = 'error';
 		}
 	}
 
-	// Store pre-decrypted content for password + burn pastes
-	let pendingBurnContent: string | null = null;
-
 	// Decrypt with password
-	async function decryptWithPassword() {
+	async function tryPassword() {
 		if (!passwordInput.trim() || !pasteData) return;
+
+		const ciphertext = burnedCiphertext ?? pasteData.content;
+		if (ciphertext === null) {
+			// Burn paste not burned yet: confirm first, then the password is used on the /burn result
+			errorMessage = '';
+			viewState = 'burnWarning';
+			return;
+		}
+
 		try {
 			const key = await deriveKeyFromPassword(passwordInput, pasteData.salt!);
-			const decryptedContent = await decrypt(pasteData.content, key);
-
-			// If this is also a burn-after-read paste, show burn warning first
-			if (pasteData.burnAfterRead) {
-				pendingBurnContent = decryptedContent;
-				viewState = 'burnWarning';
-				return;
-			}
+			const decryptedContent = await decrypt(ciphertext, key);
 
 			content = decryptedContent;
+			burnedCiphertext = null;
 			createdAt = new Date(pasteData.createdAt);
 			expiresAt = new Date(pasteData.expiresAt);
 			viewState = 'success';
 		} catch (e) {
-			errorMessage = 'Wrong password or decryption failed';
+			errorMessage =
+				burnedCiphertext !== null
+					? 'Wrong password. Try again.'
+					: 'Wrong password or decryption failed';
 		}
 	}
 
@@ -212,38 +279,33 @@
 
 			if (!burnResponse.ok) {
 				viewState = 'error';
-				errorMessage = burnResponse.status === 404
-					? 'Paste not found or already burned'
-					: 'Failed to retrieve paste';
+				errorMessage =
+					burnResponse.status === 404
+						? 'Paste not found or already burned'
+						: 'Failed to retrieve paste';
 				return;
 			}
 
 			const burnData = await burnResponse.json();
-
-			// If we already decrypted with password, use that content
-			if (pendingBurnContent !== null) {
-				content = pendingBurnContent;
-				pendingBurnContent = null; // Clear for security
-			} else {
-				// Standard URL-hash based decryption
-				const urlHash = window.location.hash.slice(1);
-				if (!urlHash) {
-					viewState = 'needKey';
-					return;
-				}
-				const key = await base64ToKey(urlHash);
-				const decryptedContent = await decrypt(burnData.content, key);
-				content = decryptedContent;
-			}
-
-			createdAt = new Date(burnData.createdAt);
-			expiresAt = new Date(burnData.expiresAt);
-			viewState = 'success';
+			burnedCiphertext = burnData.content;
 		} catch (error) {
-			console.error('Decryption failed:', error);
+			console.error('Burn failed:', error);
 			viewState = 'error';
-			errorMessage = 'Failed to decrypt. Invalid key?';
+			errorMessage = 'Failed to retrieve paste';
+			return;
 		}
+
+		// A wrong password or key now leaves the reader in the prompt, retrying on burnedCiphertext
+		if (pasteData.hasPassword) {
+			viewState = 'needPassword';
+			await decryptWithPassword();
+			return;
+		}
+		if (!manualKey.trim()) {
+			manualKey = window.location.hash.slice(1);
+		}
+		viewState = 'needKey';
+		await decryptWithManualKey();
 	}
 
 	// Select all content in the editor using native DOM Selection API
@@ -313,6 +375,10 @@
 	async function loadAndDecrypt() {
 		viewState = 'loading';
 		content = '';
+		errorMessage = '';
+		burnedCiphertext = null;
+		// A key in the URL replaces one typed earlier, so a corrected link isn't overridden
+		if (window.location.hash.length > 1) manualKey = '';
 
 		try {
 			// Get paste ID from route params
@@ -350,8 +416,7 @@
 			detectedLanguage = data.language || 'plaintext';
 			languageExtension = await loadLanguageExtension(detectedLanguage);
 
-			// Store encrypted content and metadata for potential manual key entry
-			encryptedContent = data.content;
+			// Store metadata for potential manual key entry
 			pasteMetadata = { createdAt: data.createdAt, expiresAt: data.expiresAt };
 
 			// If password-protected, show password prompt
@@ -360,14 +425,15 @@
 				return;
 			}
 
-			// If burn after read, show warning
-			if (pasteData.burnAfterRead) {
-				viewState = 'burnWarning';
-				return;
-			}
-
 			// Get encryption key from URL hash
 			const urlHash = window.location.hash.slice(1); // Remove '#'
+
+			// If burn after read, show warning. Without a key in the URL, ask for it first:
+			// burning before the reader has a key would lose the paste.
+			if (pasteData.burnAfterRead) {
+				viewState = urlHash ? 'burnWarning' : 'needKey';
+				return;
+			}
 
 			if (!urlHash) {
 				// No key in URL - ask user to enter it
@@ -400,6 +466,7 @@
 	// Clear content when navigating away (SvelteKit client-side navigation)
 	beforeNavigate(() => {
 		content = '';
+		burnedCiphertext = null;
 		viewState = 'loading';
 	});
 
@@ -427,6 +494,7 @@
 		// Clear sensitive content when navigating away (browser navigation)
 		const handlePageHide = () => {
 			content = '';
+			burnedCiphertext = null;
 			viewState = 'loading';
 		};
 
@@ -446,6 +514,8 @@
 		};
 
 		const handleHashChange = () => {
+			// After a burn the paste exists only in this tab: a reload would 404 and drop it
+			if (burnedCiphertext !== null) return;
 			loadAndDecrypt();
 		};
 
@@ -469,19 +539,28 @@
 
 <svelte:head>
 	<title>Encrypted Paste | CloakBin</title>
-	<meta name="description" content="View this encrypted paste on CloakBin. End-to-end encrypted, zero-knowledge pastebin." />
+	<meta
+		name="description"
+		content="View this encrypted paste on CloakBin. End-to-end encrypted, zero-knowledge pastebin."
+	/>
 
 	<!-- Open Graph -->
 	<meta property="og:type" content="website" />
 	<meta property="og:title" content="Encrypted Paste | CloakBin" />
-	<meta property="og:description" content="View this encrypted paste on CloakBin. Your content is secure with end-to-end encryption." />
+	<meta
+		property="og:description"
+		content="View this encrypted paste on CloakBin. Your content is secure with end-to-end encryption."
+	/>
 	<meta property="og:image" content="/og-image-logo.png" />
 	<meta property="og:site_name" content="CloakBin" />
 
 	<!-- Twitter Card -->
 	<meta name="twitter:card" content="summary_large_image" />
 	<meta name="twitter:title" content="Encrypted Paste | CloakBin" />
-	<meta name="twitter:description" content="View this encrypted paste on CloakBin. Your content is secure with end-to-end encryption." />
+	<meta
+		name="twitter:description"
+		content="View this encrypted paste on CloakBin. Your content is secure with end-to-end encryption."
+	/>
 	<meta name="twitter:image" content="/og-image-logo.png" />
 
 	<!-- Security: prevent robots from indexing paste pages -->
@@ -492,14 +571,19 @@
 
 <div class="h-screen flex flex-col relative overflow-hidden">
 	<!-- Header -->
-	<header class="flex items-center justify-between px-3 sm:px-4 py-0 sm:py-1 border-b border-zinc-800">
+	<header
+		class="flex items-center justify-between px-3 sm:px-4 py-0 sm:py-1 border-b border-zinc-800"
+	>
 		<a href="/" class="flex items-center gap-3 group cursor-pointer">
 			<img
 				src={logo}
 				alt="CloakBin"
 				class="w-12 h-12 sm:w-11 sm:h-11 md:w-12 md:h-12 transition-transform duration-200 group-hover:scale-110 group-hover:rotate-3"
 			/>
-			<span class="hidden sm:inline text-lg sm:text-xl md:text-2xl font-semibold text-teal-400 transition-colors duration-200 group-hover:text-teal-300">CloakBin</span>
+			<span
+				class="hidden sm:inline text-lg sm:text-xl md:text-2xl font-semibold text-teal-400 transition-colors duration-200 group-hover:text-teal-300"
+				>CloakBin</span
+			>
 		</a>
 
 		{#if viewState === 'success'}
@@ -507,7 +591,9 @@
 			<div class="flex items-center gap-1 sm:gap-2">
 				<button
 					onclick={copyToClipboard}
-					class="h-9 sm:h-10 p-2 sm:px-3 rounded font-medium transition-all duration-150 flex items-center gap-2 {copied ? 'bg-green-500 hover:bg-green-400' : 'bg-zinc-700 hover:bg-zinc-600'} text-zinc-100 active:scale-95"
+					class="h-9 sm:h-10 p-2 sm:px-3 rounded font-medium transition-all duration-150 flex items-center gap-2 {copied
+						? 'bg-green-500 hover:bg-green-400'
+						: 'bg-zinc-700 hover:bg-zinc-600'} text-zinc-100 active:scale-95"
 				>
 					{#if copied}
 						<Check size={16} />
@@ -562,7 +648,9 @@
 				<button
 					onclick={copyShareUrl}
 					title="{mod}+S"
-					class="h-9 sm:h-10 p-2 sm:px-3 rounded font-medium transition-all duration-150 flex items-center gap-2 {shareCopied ? 'bg-green-500 hover:bg-green-400' : 'bg-zinc-700 hover:bg-zinc-600'} text-zinc-100 active:scale-95"
+					class="h-9 sm:h-10 p-2 sm:px-3 rounded font-medium transition-all duration-150 flex items-center gap-2 {shareCopied
+						? 'bg-green-500 hover:bg-green-400'
+						: 'bg-zinc-700 hover:bg-zinc-600'} text-zinc-100 active:scale-95"
 				>
 					{#if shareCopied}
 						<Check size={16} />
@@ -582,22 +670,30 @@
 				<!-- Settings dropdown -->
 				<div class="relative settings-dropdown">
 					<button
-						onclick={() => showSettings = !showSettings}
+						onclick={() => (showSettings = !showSettings)}
 						class="p-2 bg-zinc-700 hover:bg-zinc-600 text-zinc-100 rounded font-medium transition-all duration-150 active:scale-95"
 						title="Settings"
 					>
 						<Settings size={16} />
 					</button>
 					{#if showSettings}
-						<div class="absolute right-0 top-full mt-2 w-48 bg-zinc-800 border border-zinc-700 rounded-lg shadow-xl z-50 animate-fade-in">
+						<div
+							class="absolute right-0 top-full mt-2 w-48 bg-zinc-800 border border-zinc-700 rounded-lg shadow-xl z-50 animate-fade-in"
+						>
 							<div class="p-3 border-b border-zinc-700">
 								<span class="text-xs text-zinc-500 uppercase tracking-wide">Theme</span>
 							</div>
 							<div class="p-2 max-h-64 overflow-y-auto">
 								{#each Object.entries(themes) as [key, { name }]}
 									<button
-										onclick={() => { selectedTheme = key; showSettings = false; }}
-										class="w-full text-left px-3 py-2 rounded text-sm transition-colors duration-150 {selectedTheme === key ? 'bg-teal-500/20 text-teal-400' : 'hover:bg-zinc-700 text-zinc-300'}"
+										onclick={() => {
+											selectedTheme = key;
+											showSettings = false;
+										}}
+										class="w-full text-left px-3 py-2 rounded text-sm transition-colors duration-150 {selectedTheme ===
+										key
+											? 'bg-teal-500/20 text-teal-400'
+											: 'hover:bg-zinc-700 text-zinc-300'}"
 									>
 										{name}
 									</button>
@@ -614,7 +710,9 @@
 	{#if viewState === 'loading'}
 		<div class="flex-1 flex items-center justify-center">
 			<div class="flex flex-col items-center gap-4 animate-fade-in">
-				<div class="w-12 h-12 border-3 border-teal-500/30 border-t-teal-500 rounded-full animate-spin"></div>
+				<div
+					class="w-12 h-12 border-3 border-teal-500/30 border-t-teal-500 rounded-full animate-spin"
+				></div>
 				<p class="text-zinc-400 text-sm">Loading paste...</p>
 			</div>
 		</div>
@@ -649,6 +747,9 @@
 				</div>
 				<h2 class="text-2xl font-semibold text-zinc-200">Enter Decryption Key</h2>
 				<p class="text-zinc-400">This paste is encrypted. Enter the decryption key to view it.</p>
+				{#if burnedCiphertext !== null}
+					<p class="text-orange-400 text-sm">{burnedNotice}</p>
+				{/if}
 				<div class="w-full mt-2">
 					<input
 						type="text"
@@ -660,12 +761,15 @@
 				</div>
 				<button
 					onclick={decryptWithManualKey}
-					disabled={!manualKey.trim()}
+					disabled={decrypting || !manualKey.trim()}
 					class="mt-2 px-6 py-2 bg-teal-500 text-zinc-900 rounded font-medium transition-all duration-150 hover:bg-teal-400 active:scale-95 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-teal-500"
 				>
 					<Lock size={16} />
 					<span>Decrypt</span>
 				</button>
+				{#if errorMessage}
+					<p class="text-red-400 text-sm">{errorMessage}</p>
+				{/if}
 			</div>
 		</div>
 	{/if}
@@ -677,6 +781,9 @@
 				<Lock size={48} class="mx-auto mb-4 text-teal-500" />
 				<h2 class="text-xl font-semibold mb-2">Password Protected</h2>
 				<p class="text-zinc-400 mb-4">Enter the password to decrypt this paste.</p>
+				{#if burnedCiphertext !== null}
+					<p class="text-orange-400 text-sm mb-4">{burnedNotice}</p>
+				{/if}
 				<input
 					type="password"
 					bind:value={passwordInput}
@@ -686,7 +793,7 @@
 				/>
 				<button
 					onclick={decryptWithPassword}
-					disabled={!passwordInput.trim()}
+					disabled={decrypting || !passwordInput.trim()}
 					class="w-full px-4 py-2 bg-teal-500 text-zinc-900 rounded font-medium hover:bg-teal-400 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-teal-500"
 				>
 					Decrypt
@@ -704,10 +811,23 @@
 			<div class="bg-zinc-800 rounded-lg p-8 max-w-md text-center">
 				<Flame size={48} class="mx-auto mb-4 text-orange-500" />
 				<h2 class="text-xl font-semibold mb-2">Burn After Read</h2>
-				<p class="text-zinc-400 mb-4">This paste will be <strong>permanently deleted</strong> after you view it.</p>
-				<p class="text-zinc-500 text-sm mb-6">You cannot view it again. Make sure to copy the content if needed.</p>
+				<p class="text-zinc-400 mb-4">
+					This paste will be <strong>permanently deleted</strong> after you view it.
+				</p>
+				<p class="text-zinc-500 text-sm mb-6">
+					You cannot view it again. Make sure to copy the content if needed.
+				</p>
+				{#if pasteData?.hasPassword || manualKey.trim()}
+					<p class="text-orange-400 text-sm mb-6">
+						If the {pasteData?.hasPassword ? 'password' : 'key'} is wrong, you can retry only in this
+						tab. Closing or reloading it loses the paste.
+					</p>
+				{/if}
 				<div class="flex gap-3">
-					<a href="/" class="flex-1 px-4 py-2 bg-zinc-700 text-zinc-100 rounded font-medium hover:bg-zinc-600">
+					<a
+						href="/"
+						class="flex-1 px-4 py-2 bg-zinc-700 text-zinc-100 rounded font-medium hover:bg-zinc-600"
+					>
 						Cancel
 					</a>
 					<button
@@ -729,7 +849,11 @@
 				value={content}
 				lang={languageExtension}
 				theme={currentTheme}
-				extensions={[EditorView.editable.of(false), lineNumbers(), ...(wrapLines ? [EditorView.lineWrapping] : [])]}
+				extensions={[
+					EditorView.editable.of(false),
+					lineNumbers(),
+					...(wrapLines ? [EditorView.lineWrapping] : [])
+				]}
 				styles={{
 					'&': {
 						height: '100%',
@@ -743,8 +867,12 @@
 		</div>
 
 		<!-- Info Bar -->
-		<div class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 py-4 border-t border-zinc-800 text-sm text-zinc-500">
-			<span class="px-2 py-0.5 bg-zinc-700 text-zinc-300 rounded text-xs font-mono">{detectedLanguage}</span>
+		<div
+			class="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 py-4 border-t border-zinc-800 text-sm text-zinc-500"
+		>
+			<span class="px-2 py-0.5 bg-zinc-700 text-zinc-300 rounded text-xs font-mono"
+				>{detectedLanguage}</span
+			>
 			<span>·</span>
 			<span>Created {createdTimeAgo}</span>
 			<span>·</span>
@@ -755,7 +883,9 @@
 	{/if}
 
 	<!-- Footer badge - hidden on mobile -->
-	<div class="hidden sm:flex absolute bottom-4 right-4 items-center gap-1.5 text-xs text-zinc-500 group cursor-default select-none transition-colors duration-200 hover:text-zinc-400">
+	<div
+		class="hidden sm:flex absolute bottom-4 right-4 items-center gap-1.5 text-xs text-zinc-500 group cursor-default select-none transition-colors duration-200 hover:text-zinc-400"
+	>
 		<Lock size={14} class="text-teal-500" />
 		<span>End-to-end encrypted</span>
 	</div>

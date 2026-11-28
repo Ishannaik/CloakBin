@@ -6,7 +6,7 @@
 	import { Copy, Check } from 'lucide-svelte';
 
 	let content = $state('');
-	let viewState = $state<'loading' | 'error' | 'success' | 'needKey'>('loading');
+	let viewState = $state<'loading' | 'error' | 'success' | 'needKey' | 'burnAfterRead'>('loading');
 	let errorMessage = $state('');
 	let fullViewHref = $state('');
 	let copied = $state(false);
@@ -31,6 +31,13 @@
 
 			const data = await response.json();
 			const urlHash = window.location.hash.slice(1);
+
+			// Reading a burn-after-read paste deletes it, which needs the warning in the full view
+			if (data.burnAfterRead) {
+				fullViewHref = `/p/${pasteId}${window.location.hash}`;
+				viewState = 'burnAfterRead';
+				return;
+			}
 
 			if (!urlHash) {
 				viewState = 'needKey';
@@ -75,6 +82,12 @@
 	<pre class="raw-content">Loading...</pre>
 {:else if viewState === 'error' || viewState === 'needKey'}
 	<pre class="raw-content">Error: {errorMessage}</pre>
+{:else if viewState === 'burnAfterRead'}
+	<div class="raw-actions">
+		<a href={fullViewHref}>Open in full view</a>
+	</div>
+	<pre
+		class="raw-content">This paste is burn-after-read: reading it deletes it, so it can only be opened in the full view.</pre>
 {:else}
 	<div class="raw-actions">
 		<a href={fullViewHref}>Full view</a>
@@ -126,7 +139,9 @@
 		background: #5eead4;
 		border: 0;
 		border-radius: 6px;
-		font: 600 13px system-ui, sans-serif;
+		font:
+			600 13px system-ui,
+			sans-serif;
 		cursor: pointer;
 	}
 
