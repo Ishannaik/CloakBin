@@ -223,8 +223,32 @@
 		goto('/');
 	}
 
-	// Decrypt with manual key
+	// One decrypt attempt at a time: after a burn, a slow failing attempt that settles after a
+	// successful one would otherwise replace the shown content with an error, and the paste is gone
+	let decrypting = $state(false);
+
 	async function decryptWithManualKey() {
+		if (decrypting) return;
+		decrypting = true;
+		try {
+			await tryManualKey();
+		} finally {
+			decrypting = false;
+		}
+	}
+
+	async function decryptWithPassword() {
+		if (decrypting) return;
+		decrypting = true;
+		try {
+			await tryPassword();
+		} finally {
+			decrypting = false;
+		}
+	}
+
+	// Decrypt with manual key
+	async function tryManualKey() {
 		if (!manualKey.trim() || !pasteData) return;
 
 		const ciphertext = burnedCiphertext ?? pasteData.content;
@@ -268,7 +292,7 @@
 	}
 
 	// Decrypt with password
-	async function decryptWithPassword() {
+	async function tryPassword() {
 		if (!passwordInput.trim() || !pasteData) return;
 
 		const ciphertext = burnedCiphertext ?? pasteData.content;
@@ -406,6 +430,8 @@
 		content = '';
 		errorMessage = '';
 		burnedCiphertext = null;
+		// A key in the URL replaces one typed earlier, so a corrected link isn't overridden
+		if (window.location.hash.length > 1) manualKey = '';
 
 		try {
 			// Get paste ID from route params
@@ -788,7 +814,7 @@
 				</div>
 				<button
 					onclick={decryptWithManualKey}
-					disabled={!manualKey.trim()}
+					disabled={decrypting || !manualKey.trim()}
 					class="mt-2 px-6 py-2 bg-teal-500 text-zinc-900 rounded font-medium transition-all duration-150 hover:bg-teal-400 active:scale-95 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-teal-500"
 				>
 					<Lock size={16} />
@@ -820,7 +846,7 @@
 				/>
 				<button
 					onclick={decryptWithPassword}
-					disabled={!passwordInput.trim()}
+					disabled={decrypting || !passwordInput.trim()}
 					class="w-full px-4 py-2 bg-teal-500 text-zinc-900 rounded font-medium hover:bg-teal-400 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-teal-500"
 				>
 					Decrypt
