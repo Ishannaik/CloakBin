@@ -21,7 +21,7 @@
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
 		"@sveltejs/adapter-auto": "^7.0.0",
-		"@sveltejs/adapter-node": "^5.5.7",
+		"@sveltejs/adapter-node": "^5.5.8",
 		"@sveltejs/enhanced-img": "^0.9.2",
 		"@sveltejs/kit": "^2.48.5",
 		"@sveltejs/vite-plugin-svelte": "^6.2.1",
@@ -37,7 +37,7 @@
 		"prettier": "^3.7.4",
 		"prettier-plugin-svelte": "^3.4.0",
 		"sharp": "^0.35.5",
-		"svelte": "^5.43.8",
+		"svelte": "^5.55.7",
 		"svelte-check": "^4.3.4",
 		"svelte-eslint-parser": "^1.8.0",
 		"tailwindcss": "^4.1.17",
@@ -69,8 +69,8 @@
 		"fflate": "^0.8.3",
 		"highlight.js": "^11.11.1",
 		"lucide-svelte": "^0.556.0",
-		"mongoose": "^9.0.1",
-		"nanoid": "^5.1.6",
+		"mongoose": "^9.11.4",
+		"nanoid": "^5.1.16",
 		"svelte-codemirror-editor": "^2.1.0",
 		"thememirror": "^2.0.1"
 	}
