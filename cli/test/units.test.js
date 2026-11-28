@@ -11,7 +11,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { detectLanguage, LANGUAGE_MAP } from '../src/lang-detect.js';
 import { parseDuration, resolveExpiry } from '../src/duration.js';
-import { validateHost } from '../src/host.js';
+import { shareUrl, validateHost } from '../src/host.js';
 import { parsePasteRef } from '../src/paste-ref.js';
 import { statusLine } from '../src/status.js';
 
@@ -390,6 +390,28 @@ async function run() {
 
 	await test('parsePasteRef rejects an empty id', () => {
 		assert.throws(() => parsePasteRef(`${base}/`, base), /missing paste id/);
+	});
+
+	// --- shareUrl ---
+	await test('shareUrl uses the root path on cloakbin.com', () => {
+		assert.equal(
+			shareUrl('https://cloakbin.com', 'abc123', 'KEY'),
+			'https://cloakbin.com/abc123#KEY'
+		);
+	});
+
+	await test('shareUrl uses /p/ on a self-hosted server', () => {
+		assert.equal(
+			shareUrl('https://oss.cloakbin.com/', 'abc123', 'KEY'),
+			'https://oss.cloakbin.com/p/abc123#KEY'
+		);
+		assert.equal(shareUrl('http://localhost:3000', 'abc123'), 'http://localhost:3000/p/abc123');
+	});
+
+	await test('shareUrl links round-trip through parsePasteRef', () => {
+		const host = 'https://paste.example.com';
+		const ref = parsePasteRef(shareUrl(host, 'abc123', 'KEY'), host);
+		assert.equal(ref.id, 'abc123');
 	});
 
 	console.log(`\n${passed} passed, ${failed} failed`);

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 
 import { encrypt, decrypt } from '../src/crypto.js';
 import { detectLanguage } from '../src/lang-detect.js';
 import { resolveExpiry } from '../src/duration.js';
-import { validateHost as _validateHost } from '../src/host.js';
+import { shareUrl, validateHost as _validateHost } from '../src/host.js';
 import { parsePasteRef as parsePasteRefRaw } from '../src/paste-ref.js';
 import { statusLine } from '../src/status.js';
 
@@ -271,10 +271,7 @@ async function createPaste(plaintext, flags) {
 	}
 	if (!data.id) fail('server response missing id');
 
-	let url = `${flags.host}/${data.id}`;
-	if (enc.keyBase64url) {
-		url += `#${enc.keyBase64url}`;
-	}
+	const url = shareUrl(flags.host, data.id, enc.keyBase64url);
 
 	process.stderr.write(statusLine('🔒', 'Encrypted locally — server only received ciphertext'));
 	if (flags.password) {
