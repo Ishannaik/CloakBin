@@ -77,7 +77,7 @@ The encryption key lives in the URL fragment (`#`), which **browsers never send 
 **Cryptographic Details:**
 
 - **Encryption**: AES-256-GCM (authenticated encryption)
-- **Key Derivation**: PBKDF2 with 100,000 iterations (for password-protected pastes)
+- **Key Derivation**: PBKDF2 with 600,000 iterations (for password-protected pastes; older pastes made with 100,000 still open)
 - **Random Generation**: Web Crypto API (`crypto.getRandomValues`)
 
 Full architecture write-up (ciphertext formats, fragment keys, threat model): **[docs/SECURITY-MODEL.md](docs/SECURITY-MODEL.md)**. Vulnerability reporting: **[SECURITY.md](SECURITY.md)**.

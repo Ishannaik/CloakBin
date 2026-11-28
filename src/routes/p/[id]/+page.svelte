@@ -2,7 +2,7 @@
 	import { page } from '$app/stores';
 	import { goto, beforeNavigate, afterNavigate } from '$app/navigation';
 	import { onMount } from 'svelte';
-	import { decrypt, base64ToKey, deriveKeyFromPassword } from '$lib/crypto';
+	import { decrypt, base64ToKey, decryptPasswordPaste } from '$lib/crypto';
 	import { loadFontSize, saveFontSize, clampFontSize } from '$lib/fontSize';
 	import LazyCodeMirror from '$lib/components/LazyCodeMirror.svelte';
 	import { oneDark } from '@codemirror/theme-one-dark';
@@ -251,8 +251,11 @@
 		}
 
 		try {
-			const key = await deriveKeyFromPassword(passwordInput, pasteData.salt!);
-			const decryptedContent = await decrypt(ciphertext, key);
+			const decryptedContent = await decryptPasswordPaste(
+				ciphertext,
+				passwordInput,
+				pasteData.salt!
+			);
 
 			content = decryptedContent;
 			burnedCiphertext = null;

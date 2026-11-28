@@ -212,17 +212,24 @@ export function generateSalt(): string {
 	return btoa(String.fromCharCode(...salt));
 }
 
+// Same rounds as the CLI (cli/src/crypto.js), per current OWASP guidance for PBKDF2-SHA256
+const PBKDF2_ITERATIONS = 600_000;
+// Rounds the web app used before #261; password pastes made then still need them
+const LEGACY_PBKDF2_ITERATIONS = 100_000;
+
 /**
  * Derive encryption key from password using PBKDF2
  * This is used for password-protected pastes instead of random key generation
  *
  * @param password - User's password
  * @param saltBase64 - Base64-encoded salt
+ * @param iterations - PBKDF2 rounds; defaults to the rounds used for new pastes
  * @returns CryptoKey for encryption/decryption
  */
 export async function deriveKeyFromPassword(
 	password: string,
-	saltBase64: string
+	saltBase64: string,
+	iterations: number = PBKDF2_ITERATIONS
 ): Promise<CryptoKey> {
 	// Decode salt from base64
 	const salt = Uint8Array.from(atob(saltBase64), (c) => c.charCodeAt(0));
@@ -242,7 +249,7 @@ export async function deriveKeyFromPassword(
 		{
 			name: 'PBKDF2',
 			salt: salt,
-			iterations: 100000,
+			iterations,
 			hash: 'SHA-256'
 		},
 		passwordKey,
@@ -250,4 +257,29 @@ export async function deriveKeyFromPassword(
 		true,
 		['encrypt', 'decrypt']
 	);
+}
+
+/**
+ * Decrypt a password-protected paste.
+ * Tries the current PBKDF2 rounds, then once the pre-#261 web rounds, so older web pastes keep opening.
+ * A wrong password rejects with the AES-GCM OperationError after both attempts.
+ *
+ * @param ciphertext - Base64-encoded paste content
+ * @param password - User's password
+ * @param saltBase64 - Base64-encoded salt stored with the paste
+ * @returns Decrypted plaintext string
+ */
+export async function decryptPasswordPaste(
+	ciphertext: string,
+	password: string,
+	saltBase64: string
+): Promise<string> {
+	try {
+		return await decrypt(ciphertext, await deriveKeyFromPassword(password, saltBase64));
+	} catch (error) {
+		// Only an AES-GCM authentication failure means "maybe the old rounds"; anything else is a real error
+		if (!(error instanceof DOMException && error.name === 'OperationError')) throw error;
+		const legacyKey = await deriveKeyFromPassword(password, saltBase64, LEGACY_PBKDF2_ITERATIONS);
+		return decrypt(ciphertext, legacyKey);
+	}
 }
