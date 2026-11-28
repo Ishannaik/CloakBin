@@ -18,6 +18,8 @@ const IV_LEN = 12;
 const SALT_LEN = 16;
 const KEY_LEN = 32;
 const PBKDF2_ITERATIONS = 600000;
+// Rounds the web app used before #261; its password pastes from then still need them
+const LEGACY_PBKDF2_ITERATIONS = 100000;
 
 function getCrypto() {
 	return globalThis.crypto;
@@ -53,10 +55,10 @@ async function importAesKey(rawKeyBytes) {
 }
 
 /**
- * Derive AES-GCM key from password via PBKDF2-SHA256 (600k iterations).
+ * Derive AES-GCM key from password via PBKDF2-SHA256 (600k iterations by default).
  * saltBytes: 16 random bytes
  */
-export async function deriveKeyFromPassword(password, saltBytes) {
+export async function deriveKeyFromPassword(password, saltBytes, iterations = PBKDF2_ITERATIONS) {
 	const crypto = getCrypto();
 	const pwKey = await crypto.subtle.importKey(
 		'raw',
@@ -69,7 +71,7 @@ export async function deriveKeyFromPassword(password, saltBytes) {
 		{
 			name: 'PBKDF2',
 			salt: saltBytes,
-			iterations: PBKDF2_ITERATIONS,
+			iterations,
 			hash: 'SHA-256'
 		},
 		pwKey,
@@ -154,24 +156,33 @@ export async function decrypt(contentBase64, opts = {}) {
 		ciphertext = combined.subarray(IV_LEN);
 	}
 
-	let key;
+	// null when AES-GCM rejects the key (wrong key/password or corrupted data)
+	const tryDecrypt = async (key) => {
+		try {
+			return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext));
+		} catch {
+			return null;
+		}
+	};
+
+	let plainBytes;
 	if (opts.password != null && opts.password !== '') {
 		if (!opts.saltBase64) throw new Error('password mode requires salt');
 		const saltBytes = fromBase64(opts.saltBase64);
-		key = await deriveKeyFromPassword(opts.password, saltBytes);
+		plainBytes = await tryDecrypt(await deriveKeyFromPassword(opts.password, saltBytes));
+		if (plainBytes === null) {
+			plainBytes = await tryDecrypt(
+				await deriveKeyFromPassword(opts.password, saltBytes, LEGACY_PBKDF2_ITERATIONS)
+			);
+		}
 	} else if (opts.keyBase64url) {
 		const keyBytes = keyFromBase64url(opts.keyBase64url);
-		key = await importAesKey(keyBytes);
+		plainBytes = await tryDecrypt(await importAesKey(keyBytes));
 	} else {
 		throw new Error('missing decryption key or password');
 	}
 
-	let plainBytes;
-	try {
-		plainBytes = new Uint8Array(
-			await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext)
-		);
-	} catch {
+	if (plainBytes === null) {
 		throw new Error('decryption failed — wrong key/password or corrupted data');
 	}
 

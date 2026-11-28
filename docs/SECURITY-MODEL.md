@@ -92,7 +92,8 @@ Optional password mode:
 1. Client generates a random **16-byte salt** (`generateSalt()` → standard base64).
 2. Client derives an AES-256-GCM key with **PBKDF2**:
    - hash: SHA-256
-   - iterations: **100_000**
+   - iterations: **600_000** (same as the CLI)
+   - opening a paste: if decryption fails with 600_000, the web app and CLI retry once with **100_000**, the count the web app used before #261, so older password pastes still open
    - salt: the bytes above
 3. Client encrypts as usual (v1 frame).
 4. Client POSTs to the server:
