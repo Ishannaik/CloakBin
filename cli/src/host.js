@@ -18,3 +18,19 @@ export function validateHost(value) {
 	}
 	return value;
 }
+
+// WHY: cloakbin.com serves pastes at /<id>, while the self-hosted web app serves them at /p/<id>.
+const ROOT_PATH_ORIGINS = new Set(['https://cloakbin.com', 'https://www.cloakbin.com']);
+
+/**
+ * Build the share link that opens the paste page on the given host.
+ * @param {string} host absolute http(s) URL of the server
+ * @param {string} id paste id
+ * @param {string} [keyBase64url] key for the URL fragment; omitted in password mode
+ * @returns {string}
+ */
+export function shareUrl(host, id, keyBase64url) {
+	const base = host.replace(/\/+$/, '');
+	const path = ROOT_PATH_ORIGINS.has(new URL(host).origin) ? `/${id}` : `/p/${id}`;
+	return keyBase64url ? `${base}${path}#${keyBase64url}` : `${base}${path}`;
+}
