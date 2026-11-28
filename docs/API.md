@@ -78,10 +78,12 @@ string and does not check the ciphertext format.
 
 ## GET `/api/paste/[id]`
 
-Retrieves an encrypted paste by ID. This endpoint never deletes the paste,
-including for burn-after-read pastes. To consume a burn-after-read paste,
-use `POST /api/paste/[id]/burn` instead, which returns the content and deletes
-the paste in the same operation.
+Retrieves an encrypted paste by ID. This endpoint never deletes the paste.
+
+For burn-after-read pastes, `content` is `null`: this endpoint returns only
+their metadata. To read a burn-after-read paste, use
+`POST /api/paste/[id]/burn`, which returns the content and deletes the paste in
+the same operation.
 
 ### Request body
 
@@ -93,7 +95,7 @@ There is no request body.
 
 ```json
 {
-	"content": "string",
+	"content": "string (null for burn-after-read pastes)",
 	"createdAt": "YYYY-MM-DDTHH:mm:ss.sssZ",
 	"expiresAt": "YYYY-MM-DDTHH:mm:ss.sssZ",
 	"hasPassword": "boolean",
