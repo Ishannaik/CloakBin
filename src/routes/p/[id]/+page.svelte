@@ -44,13 +44,13 @@
 	let copied = $state(false);
 	let shareCopied = $state(false);
 	let manualKey = $state('');
-	let encryptedContent = $state(''); // Store encrypted content for manual key entry
 	let pasteMetadata = $state<{ createdAt: string; expiresAt: string } | null>(null);
 	let passwordInput = $state('');
 	let selectAllAnnouncement = $state('');
 	let showBurnWarning = $state(false);
 	let pasteData = $state<{
-		content: string;
+		// null for burn-after-read pastes: GET never returns their content
+		content: string | null;
 		hasPassword: boolean;
 		salt?: string;
 		burnAfterRead: boolean;
@@ -58,6 +58,11 @@
 		expiresAt: string;
 		language?: string;
 	} | null>(null);
+	// Ciphertext returned by /burn. The server copy is gone, so it is kept only in this
+	// component (never in storage) to let a wrong password or key be retried in this tab.
+	let burnedCiphertext = $state<string | null>(null);
+	const burnedNotice =
+		'This paste is already deleted from the server. It exists only in this tab now: closing or reloading the tab loses it.';
 	let detectedLanguage = $state('javascript');
 	let languageExtension = $state<LanguageSupport>(javascript());
 	let wrapLines = $state(
@@ -218,14 +223,54 @@
 		goto('/');
 	}
 
-	// Decrypt with manual key
+	// One decrypt attempt at a time: after a burn, a slow failing attempt that settles after a
+	// successful one would otherwise replace the shown content with an error, and the paste is gone
+	let decrypting = $state(false);
+
 	async function decryptWithManualKey() {
-		if (!manualKey.trim() || !encryptedContent) return;
+		if (decrypting) return;
+		decrypting = true;
+		try {
+			await tryManualKey();
+		} finally {
+			decrypting = false;
+		}
+	}
+
+	async function decryptWithPassword() {
+		if (decrypting) return;
+		decrypting = true;
+		try {
+			await tryPassword();
+		} finally {
+			decrypting = false;
+		}
+	}
+
+	// Decrypt with manual key
+	async function tryManualKey() {
+		if (!manualKey.trim() || !pasteData) return;
+
+		const ciphertext = burnedCiphertext ?? pasteData.content;
+		if (ciphertext === null) {
+			// Burn paste not burned yet: only the key's format can be checked before the
+			// burn, then the reader confirms and the key is used on the /burn result.
+			try {
+				await base64ToKey(manualKey.trim());
+			} catch {
+				errorMessage = 'This is not a valid decryption key.';
+				return;
+			}
+			errorMessage = '';
+			viewState = 'burnWarning';
+			return;
+		}
 
 		try {
 			const key = await base64ToKey(manualKey.trim());
-			const decryptedContent = await decrypt(encryptedContent, key);
+			const decryptedContent = await decrypt(ciphertext, key);
 			content = decryptedContent;
+			burnedCiphertext = null;
 
 			if (pasteMetadata) {
 				createdAt = new Date(pasteMetadata.createdAt);
@@ -237,34 +282,41 @@
 			viewState = 'success';
 		} catch (error) {
 			console.error('Decryption failed:', error);
+			if (burnedCiphertext !== null) {
+				errorMessage = 'Wrong key. Try again.';
+				return;
+			}
 			errorMessage = 'Failed to decrypt. Invalid key?';
 			viewState = 'error';
 		}
 	}
 
-	// Store pre-decrypted content for password + burn pastes
-	let pendingBurnContent: string | null = null;
-
 	// Decrypt with password
-	async function decryptWithPassword() {
+	async function tryPassword() {
 		if (!passwordInput.trim() || !pasteData) return;
+
+		const ciphertext = burnedCiphertext ?? pasteData.content;
+		if (ciphertext === null) {
+			// Burn paste not burned yet: confirm first, then the password is used on the /burn result
+			errorMessage = '';
+			viewState = 'burnWarning';
+			return;
+		}
+
 		try {
 			const key = await deriveKeyFromPassword(passwordInput, pasteData.salt!);
-			const decryptedContent = await decrypt(pasteData.content, key);
-
-			// If this is also a burn-after-read paste, show burn warning first
-			if (pasteData.burnAfterRead) {
-				pendingBurnContent = decryptedContent;
-				viewState = 'burnWarning';
-				return;
-			}
+			const decryptedContent = await decrypt(ciphertext, key);
 
 			content = decryptedContent;
+			burnedCiphertext = null;
 			createdAt = new Date(pasteData.createdAt);
 			expiresAt = new Date(pasteData.expiresAt);
 			viewState = 'success';
 		} catch (e) {
-			errorMessage = 'Wrong password or decryption failed';
+			errorMessage =
+				burnedCiphertext !== null
+					? 'Wrong password. Try again.'
+					: 'Wrong password or decryption failed';
 		}
 	}
 
@@ -288,31 +340,25 @@
 			}
 
 			const burnData = await burnResponse.json();
-
-			// If we already decrypted with password, use that content
-			if (pendingBurnContent !== null) {
-				content = pendingBurnContent;
-				pendingBurnContent = null; // Clear for security
-			} else {
-				// Standard URL-hash based decryption
-				const urlHash = window.location.hash.slice(1);
-				if (!urlHash) {
-					viewState = 'needKey';
-					return;
-				}
-				const key = await base64ToKey(urlHash);
-				const decryptedContent = await decrypt(burnData.content, key);
-				content = decryptedContent;
-			}
-
-			createdAt = new Date(burnData.createdAt);
-			expiresAt = new Date(burnData.expiresAt);
-			viewState = 'success';
+			burnedCiphertext = burnData.content;
 		} catch (error) {
-			console.error('Decryption failed:', error);
+			console.error('Burn failed:', error);
 			viewState = 'error';
-			errorMessage = 'Failed to decrypt. Invalid key?';
+			errorMessage = 'Failed to retrieve paste';
+			return;
 		}
+
+		// A wrong password or key now leaves the reader in the prompt, retrying on burnedCiphertext
+		if (pasteData.hasPassword) {
+			viewState = 'needPassword';
+			await decryptWithPassword();
+			return;
+		}
+		if (!manualKey.trim()) {
+			manualKey = window.location.hash.slice(1);
+		}
+		viewState = 'needKey';
+		await decryptWithManualKey();
 	}
 
 	// Select all content in the editor using native DOM Selection API
@@ -382,6 +428,10 @@
 	async function loadAndDecrypt() {
 		viewState = 'loading';
 		content = '';
+		errorMessage = '';
+		burnedCiphertext = null;
+		// A key in the URL replaces one typed earlier, so a corrected link isn't overridden
+		if (window.location.hash.length > 1) manualKey = '';
 
 		try {
 			// Get paste ID from route params
@@ -419,8 +469,7 @@
 			detectedLanguage = data.language || 'plaintext';
 			languageExtension = await loadLanguageExtension(detectedLanguage);
 
-			// Store encrypted content and metadata for potential manual key entry
-			encryptedContent = data.content;
+			// Store metadata for potential manual key entry
 			pasteMetadata = { createdAt: data.createdAt, expiresAt: data.expiresAt };
 
 			// If password-protected, show password prompt
@@ -429,14 +478,15 @@
 				return;
 			}
 
-			// If burn after read, show warning
-			if (pasteData.burnAfterRead) {
-				viewState = 'burnWarning';
-				return;
-			}
-
 			// Get encryption key from URL hash
 			const urlHash = window.location.hash.slice(1); // Remove '#'
+
+			// If burn after read, show warning. Without a key in the URL, ask for it first:
+			// burning before the reader has a key would lose the paste.
+			if (pasteData.burnAfterRead) {
+				viewState = urlHash ? 'burnWarning' : 'needKey';
+				return;
+			}
 
 			if (!urlHash) {
 				// No key in URL - ask user to enter it
@@ -469,6 +519,7 @@
 	// Clear content when navigating away (SvelteKit client-side navigation)
 	beforeNavigate(() => {
 		content = '';
+		burnedCiphertext = null;
 		viewState = 'loading';
 	});
 
@@ -496,6 +547,7 @@
 		// Clear sensitive content when navigating away (browser navigation)
 		const handlePageHide = () => {
 			content = '';
+			burnedCiphertext = null;
 			viewState = 'loading';
 		};
 
@@ -515,6 +567,8 @@
 		};
 
 		const handleHashChange = () => {
+			// After a burn the paste exists only in this tab: a reload would 404 and drop it
+			if (burnedCiphertext !== null) return;
 			loadAndDecrypt();
 		};
 
@@ -746,6 +800,9 @@
 				</div>
 				<h2 class="text-2xl font-semibold text-zinc-200">Enter Decryption Key</h2>
 				<p class="text-zinc-400">This paste is encrypted. Enter the decryption key to view it.</p>
+				{#if burnedCiphertext !== null}
+					<p class="text-orange-400 text-sm">{burnedNotice}</p>
+				{/if}
 				<div class="w-full mt-2">
 					<input
 						type="text"
@@ -757,12 +814,15 @@
 				</div>
 				<button
 					onclick={decryptWithManualKey}
-					disabled={!manualKey.trim()}
+					disabled={decrypting || !manualKey.trim()}
 					class="mt-2 px-6 py-2 bg-teal-500 text-zinc-900 rounded font-medium transition-all duration-150 hover:bg-teal-400 active:scale-95 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-teal-500"
 				>
 					<Lock size={16} />
 					<span>Decrypt</span>
 				</button>
+				{#if errorMessage}
+					<p class="text-red-400 text-sm">{errorMessage}</p>
+				{/if}
 			</div>
 		</div>
 	{/if}
@@ -774,6 +834,9 @@
 				<Lock size={48} class="mx-auto mb-4 text-teal-500" />
 				<h2 class="text-xl font-semibold mb-2">Password Protected</h2>
 				<p class="text-zinc-400 mb-4">Enter the password to decrypt this paste.</p>
+				{#if burnedCiphertext !== null}
+					<p class="text-orange-400 text-sm mb-4">{burnedNotice}</p>
+				{/if}
 				<input
 					type="password"
 					bind:value={passwordInput}
@@ -783,7 +846,7 @@
 				/>
 				<button
 					onclick={decryptWithPassword}
-					disabled={!passwordInput.trim()}
+					disabled={decrypting || !passwordInput.trim()}
 					class="w-full px-4 py-2 bg-teal-500 text-zinc-900 rounded font-medium hover:bg-teal-400 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-teal-500"
 				>
 					Decrypt
@@ -807,6 +870,12 @@
 				<p class="text-zinc-500 text-sm mb-6">
 					You cannot view it again. Make sure to copy the content if needed.
 				</p>
+				{#if pasteData?.hasPassword || manualKey.trim()}
+					<p class="text-orange-400 text-sm mb-6">
+						If the {pasteData?.hasPassword ? 'password' : 'key'} is wrong, you can retry only in this
+						tab. Closing or reloading it loses the paste.
+					</p>
+				{/if}
 				<div class="flex gap-3">
 					<a
 						href="/"

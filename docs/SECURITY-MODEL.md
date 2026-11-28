@@ -129,9 +129,11 @@ The server can observe metadata (size, timing, IP at the HTTP layer, language ta
 
 ## 6. Burn-after-read atomicity
 
-Burn is **not** performed on a plain `GET` of the paste. Adapters document that `getPaste` must **not** delete burn-after-read pastes, so the UI can warn the user first.
+Burn is **not** performed on a plain `GET` of the paste. Adapters document that `getPaste` must **not** delete burn-after-read pastes, so the UI can warn the user first. For these pastes `GET` returns metadata only (`content` is `null`), so the ciphertext can't be read without burning the paste.
 
-After the user confirms, the client calls the burn endpoint, which uses `db.burnPaste(id)`.
+After the user confirms, the client calls the burn endpoint, which uses `db.burnPaste(id)`. The burn endpoint is the only way to read a burn-after-read paste. The raw view (`/r/[id]`) doesn't burn: it links to the full view instead.
+
+For a password-protected burn paste, the password can only be checked after the burn. The page keeps the returned ciphertext in memory, so a wrong password can be retried in the same tab. Closing or reloading the tab loses the paste.
 
 MongoDB implementation (production path):
 
