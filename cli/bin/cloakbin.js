@@ -271,6 +271,7 @@ async function createPaste(plaintext, flags) {
 				'User-Agent': UA,
 				...accountHeader(flags.host, flags)
 			},
+			redirect: redirectMode(flags.host, flags),
 			body: JSON.stringify(body)
 		});
 	} catch (err) {
@@ -322,7 +323,8 @@ async function burnPaste(host, id, flags) {
 	try {
 		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}/burn`, {
 			method: 'POST',
-			headers: { 'User-Agent': UA, ...accountHeader(host, flags) }
+			headers: { 'User-Agent': UA, ...accountHeader(host, flags) },
+			redirect: redirectMode(host, flags)
 		});
 	} catch (err) {
 		fail(`network error: ${err.message}`);
@@ -345,10 +347,17 @@ async function getPaste(ref, flags) {
 	try {
 		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}`, {
 			method: 'GET',
-			headers: { 'User-Agent': UA, ...accountHeader(host, flags) }
+			headers: { 'User-Agent': UA, ...accountHeader(host, flags) },
+			redirect: redirectMode(host, flags)
 		});
 	} catch (err) {
 		fail(`network error: ${err.message}`);
+	}
+
+	// An ended login should not stop you reading a paste anyone with the link can read.
+	if (res.status === 401 && accountHeader(host, flags).Authorization) {
+		process.stderr.write('Your login has ended (run cloakbin login); reading without it.\n');
+		return getPaste(ref, { ...flags, anon: true });
 	}
 
 	if (res.status === 404) {
@@ -437,6 +446,14 @@ async function getPaste(ref, flags) {
 /** The saved login for this exact server, unless --anon. */
 function accountHeader(host, flags) {
 	return flags.anon ? {} : authHeader(host);
+}
+
+/**
+ * SECURITY: a request that carries the login never follows a redirect, so the token cannot be
+ * forwarded to another server, whatever the Node version does with headers on redirect.
+ */
+function redirectMode(host, flags) {
+	return accountHeader(host, flags).Authorization ? 'error' : 'follow';
 }
 
 const say = (line) => process.stderr.write(line + '\n');

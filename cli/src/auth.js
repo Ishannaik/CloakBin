@@ -221,7 +221,8 @@ export async function deviceLogin(host, { ua, say, open, wait = sleep }) {
  */
 export async function whoami(host, token, ua) {
 	const res = await fetch(`${host}/api/cli/session`, {
-		headers: { Authorization: `Bearer ${token}`, 'User-Agent': ua }
+		headers: { Authorization: `Bearer ${token}`, 'User-Agent': ua },
+		redirect: 'error'
 	});
 	if (res.status === 401) return null;
 	if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -232,7 +233,8 @@ export async function whoami(host, token, ua) {
 export async function serverLogout(host, token, ua) {
 	const res = await fetch(`${host}/api/cli/session`, {
 		method: 'DELETE',
-		headers: { Authorization: `Bearer ${token}`, 'User-Agent': ua }
+		headers: { Authorization: `Bearer ${token}`, 'User-Agent': ua },
+		redirect: 'error'
 	});
 	return res.status === 204 || res.status === 401;
 }

@@ -20,6 +20,7 @@ import {
 	saveToken,
 	tokenOrigin
 } from '../src/auth.js';
+import { encrypt } from '../src/crypto.js';
 
 const cliPath = fileURLToPath(new URL('../bin/cloakbin.js', import.meta.url));
 const TOKEN = 'tok_' + 'a'.repeat(28);
@@ -42,7 +43,12 @@ async function test(name, fn) {
  * Fake CloakBin server. `outcome` is what the token endpoint answers after one pending poll:
  * 'approve' | 'deny'. `devicePlugin: false` makes /api/auth/device/code a 404 (self-hosted).
  */
-function fakeServer({ outcome = 'approve', devicePlugin = true } = {}) {
+function fakeServer({
+	outcome = 'approve',
+	devicePlugin = true,
+	paste = null,
+	redirectTo = null
+} = {}) {
 	const seen = [];
 	let polls = 0;
 	let loggedOut = false;
@@ -83,6 +89,15 @@ function fakeServer({ outcome = 'approve', devicePlugin = true } = {}) {
 				if (!signedIn) return send(401, { error: 'Not signed in' });
 				loggedOut = true;
 				return send(204);
+			}
+			if (redirectTo) {
+				res.writeHead(307, { location: `${redirectTo}${req.url}` });
+				return res.end();
+			}
+			if (paste && req.url === '/api/paste/Paste123' && req.method === 'GET') {
+				// Like the real server: an unknown or ended token is refused, not ignored
+				if (req.headers.authorization && !signedIn) return send(401, { error: 'login ended' });
+				return send(200, { id: 'Paste123', content: paste, burnAfterRead: false });
 			}
 			if (req.url === '/api/paste' && req.method === 'POST') {
 				if (!signedIn) {
@@ -226,6 +241,41 @@ async function run() {
 			});
 		} finally {
 			other.close();
+		}
+
+		const { contentBase64, keyBase64url } = await encrypt('public text');
+		const reader = await fakeServer({ paste: contentBase64 });
+		try {
+			await test('an ended login still lets you read a paste by its link', async () => {
+				saveToken(reader.host, 'ended-token-value-0000000', env);
+				const r = await cli(['get', `${reader.host}/p/Paste123#${keyBase64url}`], env);
+				assert.equal(r.code, 0, r.stderr);
+				assert.equal(r.stdout, 'public text');
+				assert.match(r.stderr, /login has ended/);
+				const reads = reader.seen.filter((s) => s.url === '/api/paste/Paste123');
+				assert.deepEqual(
+					reads.map((s) => s.auth),
+					['Bearer ended-token-value-0000000', null]
+				);
+				removeToken(reader.host, env);
+			});
+		} finally {
+			reader.close();
+		}
+
+		const target = await fakeServer();
+		const bouncer = await fakeServer({ redirectTo: target.host.replace('localhost', '127.0.0.1') });
+		try {
+			await test('a request with the login does not follow a redirect', async () => {
+				saveToken(bouncer.host, TOKEN, env);
+				const r = await cli(['--host', bouncer.host], env, 'hello');
+				assert.equal(r.code, 1);
+				assert.equal(target.seen.length, 0);
+				removeToken(bouncer.host, env);
+			});
+		} finally {
+			bouncer.close();
+			target.close();
 		}
 
 		const denied = await fakeServer({ outcome: 'deny' });
