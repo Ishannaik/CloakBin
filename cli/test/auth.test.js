@@ -27,6 +27,14 @@ const TOKEN = 'tok_' + 'a'.repeat(28);
 let passed = 0;
 let failed = 0;
 
+/** @typedef {{ method?: string, url?: string, auth: string | null }} SeenRequest */
+/** @typedef {{ host: string, seen: SeenRequest[], close: () => void }} FakeServer */
+/** @typedef {{ code: number, stdout: string, stderr: string }} CliResult */
+
+/**
+ * @param {string} name
+ * @param {() => unknown} fn
+ */
 async function test(name, fn) {
 	try {
 		await fn();
@@ -35,13 +43,16 @@ async function test(name, fn) {
 	} catch (err) {
 		failed++;
 		console.error(`  FAIL ${name}`);
-		console.error(`       ${err.message}`);
+		console.error(`       ${err instanceof Error ? err.message : String(err)}`);
 	}
 }
 
 /**
  * Fake CloakBin server. `outcome` is what the token endpoint answers after one pending poll:
  * 'approve' | 'deny'. `devicePlugin: false` makes /api/auth/device/code a 404 (self-hosted).
+ * @param {{ outcome?: 'approve' | 'deny', devicePlugin?: boolean, paste?: string | null,
+ *           redirectTo?: string | null }} [options]
+ * @returns {Promise<FakeServer>}
  */
 function fakeServer({
 	outcome = 'approve',
@@ -49,14 +60,19 @@ function fakeServer({
 	paste = null,
 	redirectTo = null
 } = {}) {
+	/** @type {SeenRequest[]} */
 	const seen = [];
 	let polls = 0;
 	let loggedOut = false;
 	const server = createServer((req, res) => {
 		let body = '';
-		req.on('data', (c) => (body += c));
+		req.on('data', (/** @type {Buffer} */ c) => (body += c));
 		req.on('end', () => {
 			seen.push({ method: req.method, url: req.url, auth: req.headers.authorization ?? null });
+			/**
+			 * @param {number} status
+			 * @param {unknown} [data]
+			 */
 			const send = (status, data) => {
 				res.writeHead(status, { 'content-type': 'application/json' });
 				res.end(data === undefined ? '' : JSON.stringify(data));
@@ -74,6 +90,7 @@ function fakeServer({
 				});
 			}
 			if (req.url === '/api/auth/device/token') {
+				/** @type {{ client_id: string, device_code: string }} */
 				const j = JSON.parse(body);
 				assert.equal(j.client_id, 'cloakbin-cli');
 				assert.equal(j.device_code, 'dev123');
@@ -114,21 +131,30 @@ function fakeServer({
 	});
 	return new Promise((resolve) => {
 		server.listen(0, '127.0.0.1', () => {
-			const host = `http://localhost:${server.address().port}`;
+			const address = /** @type {import('node:net').AddressInfo} */ (server.address());
+			const host = `http://localhost:${address.port}`;
 			resolve({ host, seen, close: () => server.close() });
 		});
 	});
 }
 
+/**
+ * @param {string[]} args
+ * @param {Record<string, string>} env
+ * @param {string} [input]
+ * @param {string} [cwd]
+ * @returns {Promise<CliResult>}
+ */
 function cli(args, env, input, cwd) {
 	return new Promise((resolve) => {
 		const child = execFile(
 			process.execPath,
 			[cliPath, ...args],
 			{ env: { ...process.env, ...env, NO_COLOR: '1' }, timeout: 20000, cwd },
-			(err, stdout, stderr) => resolve({ code: err ? (err.code ?? 1) : 0, stdout, stderr })
+			(err, stdout, stderr) =>
+				resolve({ code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout, stderr })
 		);
-		child.stdin.end(input ?? '');
+		child.stdin?.end(input ?? '');
 	});
 }
 

@@ -17,13 +17,35 @@ export const CLIENT_ID = 'cloakbin-cli';
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
-/** Where credentials.json lives. CLOAKBIN_CONFIG_DIR overrides it. */
+/** @typedef {Record<string, string | undefined>} Env */
+/** @typedef {{ token: string, savedAt: string }} SavedLogin */
+/** @typedef {Record<string, SavedLogin>} Credentials */
+/**
+ * @typedef {object} DeviceResponse
+ * @property {string} [device_code]
+ * @property {string} [user_code]
+ * @property {string} [verification_uri_complete]
+ * @property {number} [interval]
+ * @property {number} [expires_in]
+ * @property {string} [access_token]
+ * @property {string} [error]
+ * @property {string} [error_description]
+ */
+/** @typedef {{ email: string, plan: string, maxPasteBytes: number }} Account */
+
+/**
+ * Where credentials.json lives. CLOAKBIN_CONFIG_DIR overrides it.
+ * @param {Env} [env]
+ * @param {string} [platform]
+ * @returns {string}
+ */
 export function configDir(env = process.env, platform = process.platform) {
 	if (env.CLOAKBIN_CONFIG_DIR) return env.CLOAKBIN_CONFIG_DIR;
 	if (platform === 'win32' && env.APPDATA) return join(env.APPDATA, 'cloakbin');
 	return join(env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'cloakbin');
 }
 
+/** @param {Env} env */
 const credentialsPath = (env) => join(configDir(env), 'credentials.json');
 
 /**
@@ -33,6 +55,7 @@ const credentialsPath = (env) => join(configDir(env), 'credentials.json');
  * @returns {string|null}
  */
 export function tokenOrigin(host) {
+	/** @type {URL} */
 	let url;
 	try {
 		url = new URL(host);
@@ -44,17 +67,28 @@ export function tokenOrigin(host) {
 	return null;
 }
 
+/**
+ * @param {Env} env
+ * @returns {Credentials}
+ */
 function readAll(env) {
 	const path = credentialsPath(env);
 	if (!existsSync(path)) return {};
 	try {
+		/** @type {unknown} */
 		const data = JSON.parse(readFileSync(path, 'utf8'));
-		return data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+		return data && typeof data === 'object' && !Array.isArray(data)
+			? /** @type {Credentials} */ (data)
+			: {};
 	} catch {
 		return {};
 	}
 }
 
+/**
+ * @param {Credentials} data
+ * @param {Env} env
+ */
 function writeAll(data, env) {
 	const dir = configDir(env);
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -67,7 +101,12 @@ function writeAll(data, env) {
 	chmodSync(path, 0o600);
 }
 
-/** The saved token for this server, or null. */
+/**
+ * The saved token for this server, or null.
+ * @param {string} host
+ * @param {Env} [env]
+ * @returns {string|null}
+ */
 export function loadToken(host, env = process.env) {
 	const origin = tokenOrigin(host);
 	if (!origin) return null;
@@ -75,6 +114,11 @@ export function loadToken(host, env = process.env) {
 	return entry && typeof entry.token === 'string' ? entry.token : null;
 }
 
+/**
+ * @param {string} host
+ * @param {string} token
+ * @param {Env} [env]
+ */
 export function saveToken(host, token, env = process.env) {
 	const origin = tokenOrigin(host);
 	if (!origin) throw new Error(`refusing to store a login for ${host}: use https`);
@@ -83,7 +127,12 @@ export function saveToken(host, token, env = process.env) {
 	writeAll(data, env);
 }
 
-/** Forget the token for this server. Returns true when one was saved. */
+/**
+ * Forget the token for this server. Returns true when one was saved.
+ * @param {string} host
+ * @param {Env} [env]
+ * @returns {boolean}
+ */
 export function removeToken(host, env = process.env) {
 	const origin = tokenOrigin(host);
 	if (!origin) return false;
@@ -94,16 +143,26 @@ export function removeToken(host, env = process.env) {
 	return true;
 }
 
-/** `Authorization` header for this server, or an empty object when not signed in. */
+/**
+ * `Authorization` header for this server, or an empty object when not signed in.
+ * @param {string} host
+ * @param {Env} [env]
+ * @returns {{ Authorization?: string }}
+ */
 export function authHeader(host, env = process.env) {
 	const token = loadToken(host, env);
 	return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+/** @param {number} ms @returns {Promise<void>} */
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Best effort: open a URL in the default browser. Failure is fine, the URL is printed too. */
+/**
+ * Best effort: open a URL in the default browser. Failure is fine, the URL is printed too.
+ * @param {string} url
+ */
 export function openBrowser(url) {
+	/** @type {[string, string[]]} */
 	const [cmd, args] =
 		process.platform === 'darwin'
 			? ['open', [url]]
@@ -119,6 +178,12 @@ export function openBrowser(url) {
 	}
 }
 
+/**
+ * @param {string} url
+ * @param {Record<string, string>} body
+ * @param {string} ua
+ * @returns {Promise<Response>}
+ */
 async function postJson(url, body, ua) {
 	return fetch(url, {
 		method: 'POST',
@@ -127,6 +192,10 @@ async function postJson(url, body, ua) {
 	});
 }
 
+/**
+ * @param {Response} res
+ * @returns {Promise<DeviceResponse>}
+ */
 async function jsonOrEmpty(res) {
 	try {
 		return await res.json();
@@ -140,6 +209,7 @@ async function jsonOrEmpty(res) {
  * @param {string} host
  * @param {{ ua: string, say: (line: string) => void, open?: (url: string) => void,
  *           wait?: (ms: number) => Promise<void> }} io
+ * @returns {Promise<string>}
  */
 export async function deviceLogin(host, { ua, say, open, wait = sleep }) {
 	if (!tokenOrigin(host)) throw new Error(`login needs an https server (got ${host})`);
@@ -156,22 +226,20 @@ export async function deviceLogin(host, { ua, say, open, wait = sleep }) {
 		);
 	}
 	const code = await jsonOrEmpty(start);
-	if (!code.device_code || !code.user_code)
-		throw new Error('server sent an invalid login response');
+	const deviceCode = code.device_code;
+	const userCode = code.user_code;
+	if (!deviceCode || !userCode) throw new Error('server sent an invalid login response');
 
 	// SECURITY: only open a page on the server we are logging in to.
 	const origin = new URL(host).origin;
-	let link = `${host}/device?user_code=${encodeURIComponent(code.user_code)}`;
+	let link = `${host}/device?user_code=${encodeURIComponent(userCode)}`;
 	try {
-		if (new URL(code.verification_uri_complete).origin === origin)
-			link = code.verification_uri_complete;
+		const complete = code.verification_uri_complete;
+		if (complete && new URL(complete).origin === origin) link = complete;
 	} catch {
 		/* keep the link built from host */
 	}
-	const shown =
-		code.user_code.length === 8
-			? `${code.user_code.slice(0, 4)}-${code.user_code.slice(4)}`
-			: code.user_code;
+	const shown = userCode.length === 8 ? `${userCode.slice(0, 4)}-${userCode.slice(4)}` : userCode;
 
 	say(`Your code: ${shown}`);
 	say(`Approve it here: ${link}`);
@@ -182,11 +250,12 @@ export async function deviceLogin(host, { ua, say, open, wait = sleep }) {
 	const deadline = Date.now() + Math.max(60, Number(code.expires_in) || 600) * 1000;
 	while (Date.now() < deadline) {
 		await wait(interval);
+		/** @type {Response} */
 		let res;
 		try {
 			res = await postJson(
 				`${host}/api/auth/device/token`,
-				{ grant_type: DEVICE_GRANT, device_code: code.device_code, client_id: CLIENT_ID },
+				{ grant_type: DEVICE_GRANT, device_code: deviceCode, client_id: CLIENT_ID },
 				ua
 			);
 		} catch {
@@ -217,7 +286,10 @@ export async function deviceLogin(host, { ua, say, open, wait = sleep }) {
 
 /**
  * Who the saved token belongs to. Returns null when the server says it is no longer valid.
- * @returns {Promise<{ email: string, plan: string, maxPasteBytes: number } | null>}
+ * @param {string} host
+ * @param {string} token
+ * @param {string} ua
+ * @returns {Promise<Account | null>}
  */
 export async function whoami(host, token, ua) {
 	const res = await fetch(`${host}/api/cli/session`, {
@@ -226,10 +298,16 @@ export async function whoami(host, token, ua) {
 	});
 	if (res.status === 401) return null;
 	if (!res.ok) throw new Error(`HTTP ${res.status}`);
-	return res.json();
+	return /** @type {Promise<Account>} */ (res.json());
 }
 
-/** End the session on the server. Network errors are the caller's to report. */
+/**
+ * End the session on the server. Network errors are the caller's to report.
+ * @param {string} host
+ * @param {string} token
+ * @param {string} ua
+ * @returns {Promise<boolean>}
+ */
 export async function serverLogout(host, token, ua) {
 	const res = await fetch(`${host}/api/cli/session`, {
 		method: 'DELETE',
@@ -239,7 +317,11 @@ export async function serverLogout(host, token, ua) {
 	return res.status === 204 || res.status === 401;
 }
 
-/** 524288 → "512 KB", 10485760 → "10 MB" */
+/**
+ * 524288 → "512 KB", 10485760 → "10 MB"
+ * @param {number} bytes
+ * @returns {string}
+ */
 export function formatSize(bytes) {
 	if (!Number.isFinite(bytes) || bytes <= 0) return 'unknown';
 	if (bytes >= 1024 * 1024) return `${+(bytes / (1024 * 1024)).toFixed(1)} MB`;
