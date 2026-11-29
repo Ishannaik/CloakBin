@@ -181,7 +181,8 @@ export class MongoDBAdapter implements AdminAdapter {
 				hasPassword: doc.hasPassword,
 				salt: doc.salt,
 				burnAfterRead: doc.burnAfterRead,
-				language: doc.language || 'plaintext'
+				language: doc.language || 'plaintext',
+				requiresAccessProof: !!doc.authHash
 			};
 
 			return { success: true, data: paste };

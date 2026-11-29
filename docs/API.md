@@ -169,7 +169,11 @@ Rules for a paste with an `authHash`:
 - Wrong `access` on a link paste: 401 and the paste is kept. There is no limit,
   because the key is 256 random bits and cannot be guessed.
 - Wrong `access` on a password paste: 401 with `attemptsLeft`. The paste is kept.
-  The 5th wrong password deletes the paste unread (410).
+  The 5th wrong password deletes the paste unread (410). The server cannot tell a
+  wrong password from a random value, so 5 random values also delete it.
+
+`GET /api/paste/[id]` returns `"requiresAccessProof": true` for burn pastes that
+have an `authHash`, so a client knows whether a wrong key keeps the paste.
 
 ### Response body
 
@@ -191,18 +195,18 @@ Rules for a paste with an `authHash`:
 
 Errors are returned as JSON objects with an `error` field:
 
-| Code | Error body                                                    |
-| ---- | ------------------------------------------------------------- |
-| 400  | `{"error": "Invalid paste ID"}`                               |
-| 400  | `{"error": "access must be base64url of 32 bytes"}`           |
-| 400  | `{"error": "This paste needs an access proof. ..."}`          |
-| 401  | `{"error": "Wrong key for this paste", "attemptsLeft": null}` |
-| 401  | `{"error": "Wrong password", "attemptsLeft": <1-4>}`          |
-| 404  | `{"error": "Paste not found"}`                                |
-| 410  | `{"error": "Too many wrong passwords. ..."}`                  |
-| 429  | `{"error": "Too many requests", "retryAfter": <seconds>}`     |
-| 500  | `{"error": "<error message from result.error>"}`              |
-| 500  | `{"error": "Internal server error"}`                          |
+| Code | Error body                                                                |
+| ---- | ------------------------------------------------------------------------- |
+| 400  | `{"error": "Invalid paste ID"}`                                           |
+| 400  | `{"error": "access must be base64url of 32 bytes"}`                       |
+| 400  | `{"error": "This paste needs an access proof. ..."}`                      |
+| 401  | `{"error": "Wrong key for this paste", "attemptsLeft": null}`             |
+| 401  | `{"error": "Wrong password", "attemptsLeft": <1-4>}`                      |
+| 404  | `{"error": "Paste not found"}`                                            |
+| 410  | `{"error": "Too many wrong passwords. ...", "reason": "tooManyAttempts"}` |
+| 429  | `{"error": "Too many requests", "retryAfter": <seconds>}`                 |
+| 500  | `{"error": "<error message from result.error>"}`                          |
+| 500  | `{"error": "Internal server error"}`                                      |
 
 ### Rate limits
 

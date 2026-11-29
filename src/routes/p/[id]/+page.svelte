@@ -59,6 +59,8 @@
 		hasPassword: boolean;
 		salt?: string;
 		burnAfterRead: boolean;
+		// Burn pastes: true when the server checks the key before burning (#263)
+		requiresAccessProof: boolean;
 		createdAt: string;
 		expiresAt: string;
 		language?: string;
@@ -485,6 +487,7 @@
 				hasPassword: data.hasPassword || false,
 				salt: data.salt,
 				burnAfterRead: data.burnAfterRead || false,
+				requiresAccessProof: data.requiresAccessProof === true,
 				createdAt: data.createdAt,
 				expiresAt: data.expiresAt,
 				language: data.language || 'plaintext'
@@ -895,11 +898,18 @@
 				<p class="text-zinc-500 text-sm mb-6">
 					You cannot view it again. Make sure to copy the content if needed.
 				</p>
-				{#if pasteData?.hasPassword}
-					<!-- WHY no key warning: a wrong key is refused by the server and the paste is kept -->
+				{#if pasteData?.requiresAccessProof}
+					{#if pasteData.hasPassword}
+						<p class="text-orange-400 text-sm mb-6">
+							A wrong password does not delete the paste. After {MAX_BURN_ATTEMPTS} wrong passwords, it
+							is deleted unread.
+						</p>
+					{/if}
+				{:else if pasteData?.hasPassword || manualKey.trim()}
+					<!-- Older paste: the server cannot check the key, so the burn happens first -->
 					<p class="text-orange-400 text-sm mb-6">
-						A wrong password does not delete the paste. After {MAX_BURN_ATTEMPTS} wrong passwords, it
-						is deleted unread.
+						If the {pasteData?.hasPassword ? 'password' : 'key'} is wrong, you can retry only in this
+						tab. Closing or reloading it loses the paste.
 					</p>
 				{/if}
 				<div class="flex gap-3">

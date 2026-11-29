@@ -47,7 +47,10 @@ export class MemoryAdapter implements DatabaseAdapter {
 
 		// NOTE: Do NOT delete burn-after-read pastes here!
 		// The client shows a warning first, then calls DELETE explicitly after user confirms.
-		return { success: true, data: paste };
+		return {
+			success: true,
+			data: { ...paste, requiresAccessProof: !!this.guards.get(id)?.authHash }
+		};
 	}
 
 	async deletePaste(id: string): Promise<Result<void>> {

@@ -13,6 +13,8 @@ export interface Paste {
 	salt: string | null; // PBKDF2 salt (null if no password)
 	burnAfterRead: boolean; // true if delete after first view
 	language: string; // detected language (e.g., "javascript", "python", "plaintext")
+	// Burn pastes: true when /burn checks an access proof. Never the hash itself.
+	requiresAccessProof?: boolean;
 }
 
 export interface CreatePasteInput {

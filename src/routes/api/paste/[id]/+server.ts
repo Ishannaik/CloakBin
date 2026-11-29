@@ -55,7 +55,9 @@ export const GET: RequestHandler = async ({ params }) => {
 			hasPassword: paste.hasPassword,
 			salt: paste.salt ?? undefined,
 			burnAfterRead: paste.burnAfterRead,
-			language: paste.language || 'plaintext'
+			language: paste.language || 'plaintext',
+			// Burn pastes only: tells the client whether a wrong key or password keeps the paste
+			...(paste.burnAfterRead ? { requiresAccessProof: !!paste.requiresAccessProof } : {})
 		};
 
 		// PERF/SECURITY: Decide if this response is safe to share via CDN cache.

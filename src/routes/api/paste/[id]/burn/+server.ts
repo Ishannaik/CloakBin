@@ -15,7 +15,8 @@
  * 401: { error, attemptsLeft } - wrong proof; the paste is kept. attemptsLeft is null
  *      for link-only pastes (no limit) and a number for password pastes
  * 404: { error: "Paste not found" }
- * 410: { error } - too many wrong passwords; the paste was deleted unread
+ * 410: { error, reason: "tooManyAttempts" } - too many wrong passwords; the paste was
+ *      deleted unread
  * 500: { error }
  */
 
@@ -86,7 +87,10 @@ export const POST: RequestHandler = async ({ params, request }) => {
 				);
 			case 'deletedAfterTooManyAttempts':
 				return json(
-					{ error: 'Too many wrong passwords. The paste was deleted unread.' },
+					{
+						error: 'Too many wrong passwords. The paste was deleted unread.',
+						reason: 'tooManyAttempts'
+					},
 					{ status: 410 }
 				);
 			case 'burned': {

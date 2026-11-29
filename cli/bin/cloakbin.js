@@ -331,7 +331,17 @@ async function burnPaste(host, id, access) {
 		fail('wrong key for this paste; the paste was kept. Check the link');
 	}
 	if (res.status === 410) {
-		fail('too many wrong passwords; the paste was deleted unread');
+		let reason = null;
+		try {
+			reason = (await res.json()).reason;
+		} catch {
+			/* ignore */
+		}
+		// WHY the reason check: some servers also answer 410 for a paste that was already read
+		if (reason === 'tooManyAttempts') {
+			fail('too many wrong passwords; the paste was deleted unread');
+		}
+		fail('paste was already read and deleted');
 	}
 	if (res.status === 404) {
 		fail('paste was already read and deleted');

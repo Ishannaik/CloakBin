@@ -149,7 +149,9 @@ authHash = SHA-256(access)
 - HKDF is one-way, so `access` reveals nothing about the key. The server sees `access` only at burn time, when it deletes the paste anyway.
 - For password pastes the AES key comes from PBKDF2 (600,000 rounds). `authHash` gives an attacker with database access no shortcut: testing a password against it costs the same PBKDF2 work as testing it against the ciphertext and salt, which that attacker already has.
 - A wrong proof keeps the paste. On a link paste there is no limit: the key is 256 random bits. On a password paste each wrong proof counts, and the 5th deletes the paste unread, so the server cannot be used to guess passwords online.
-- A missing proof is refused and not counted, so an attacker with only the ID cannot use up the 5 tries.
+- A missing proof is refused and not counted.
+- **Limit:** for a password paste, the server cannot tell a guess from garbage, so someone with only the ID can send 5 random proofs and get the paste deleted unread. The trade is deliberate: without the limit, the burn endpoint would let anyone guess the password online. Link pastes have no limit and cannot be destroyed with the ID alone.
+- `GET /api/paste/[id]` returns `requiresAccessProof` for burn pastes (a boolean, never the hash), so the page can tell the reader whether a wrong key or password keeps the paste.
 - Pastes made without `authHash` (older clients) burn as before. For those, the password can only be checked after the burn: the page keeps the returned ciphertext in memory, so a wrong password can be retried in the same tab, and closing the tab loses the paste.
 
 MongoDB implementation (production path):

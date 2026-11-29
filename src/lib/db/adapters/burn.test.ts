@@ -147,7 +147,8 @@ if (MONGO) {
 		},
 		async () => {
 			const mongoose = (await import('mongoose')).default;
-			await mongoose.connection.dropDatabase();
+			// Only ever drop a database that is named as a test database
+			if (/test/i.test(mongoose.connection.name)) await mongoose.connection.dropDatabase();
 			await mongoose.disconnect();
 		}
 	);
