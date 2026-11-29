@@ -3,7 +3,7 @@
  * Edge key-value store with TTL support
  */
 
-import type { DatabaseAdapter, CreatePasteInput, Paste, Result } from '../types';
+import type { BurnResult, DatabaseAdapter, CreatePasteInput, Paste, Result } from '../types';
 
 // TODO: This adapter is for Cloudflare Workers deployment
 // KV namespace is injected via platform.env in SvelteKit
@@ -35,8 +35,11 @@ export class CloudflareKVAdapter implements DatabaseAdapter {
 		throw new Error('TODO: Implement deletePaste');
 	}
 
-	async burnPaste(id: string): Promise<Result<Paste | null>> {
-		// TODO: Implement
+	async burnPaste(id: string, accessHash: string | null): Promise<Result<BurnResult>> {
+		// TODO: Implement. Same rules as the MongoDB adapter (see BurnResult in ../types):
+		// - a paste with authHash burns only when accessHash matches and failedAttempts < MAX_BURN_ATTEMPTS
+		// - a wrong proof on a password paste increments failedAttempts; the last allowed one deletes it
+		// - a paste without authHash burns with or without a proof (legacy)
 		// - kv.get(id, 'json'), check burnAfterRead === true, kv.delete(id)
 		// - Note: KV doesn't support atomic read+delete, so there's a small race window
 		// - Return the paste data if found and burned, null otherwise

@@ -8,6 +8,11 @@ All notable changes to CloakBin are documented here. Format based on
 
 ### Added
 
+- Burn-after-read pastes now need the key to burn (#263). The creator stores a hash of
+  a proof derived from the key, and `POST /api/paste/[id]/burn` checks it, so knowing the
+  paste ID is no longer enough to destroy a paste. A wrong key or password keeps the
+  paste. Password pastes are deleted after 5 wrong passwords. Pastes made by older
+  clients burn as before. The CLI and web app both send the proof.
 - `CREATE_REQUIRES_LOGIN=true` limits paste creation to signed-in members. Anonymous
   `POST /api/paste` returns 401 and the home page sends visitors to `/login`. Reading a
   paste by link stays open, and encryption is unchanged. Off by default.

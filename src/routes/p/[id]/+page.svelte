@@ -2,7 +2,14 @@
 	import { page } from '$app/stores';
 	import { goto, beforeNavigate, afterNavigate } from '$app/navigation';
 	import { onMount } from 'svelte';
-	import { decrypt, base64ToKey, decryptPasswordPaste } from '$lib/crypto';
+	import {
+		decrypt,
+		base64ToKey,
+		decryptPasswordPaste,
+		deriveKeyFromPassword,
+		deriveAccessProof
+	} from '$lib/crypto';
+	import { MAX_BURN_ATTEMPTS } from '$lib/db/types';
 	import { loadFontSize, saveFontSize, clampFontSize } from '$lib/fontSize';
 	import LazyCodeMirror from '$lib/components/LazyCodeMirror.svelte';
 	import { oneDark } from '@codemirror/theme-one-dark';
@@ -173,6 +180,9 @@
 	// One decrypt attempt at a time: after a burn, a slow failing attempt that settles after a
 	// successful one would otherwise replace the shown content with an error, and the paste is gone
 	let decrypting = $state(false);
+	// Set once the reader confirmed the burn. A retry after a wrong password or key then goes
+	// straight to /burn: the server kept the paste, so there is nothing new to warn about.
+	let burnConfirmed = $state(false);
 
 	async function decryptWithManualKey() {
 		if (decrypting) return;
@@ -209,6 +219,10 @@
 				return;
 			}
 			errorMessage = '';
+			if (burnConfirmed) {
+				await burnAndOpen();
+				return;
+			}
 			viewState = 'burnWarning';
 			return;
 		}
@@ -239,13 +253,18 @@
 	}
 
 	// Decrypt with password
-	async function tryPassword() {
+	// key: the password's key at the current rounds, when the caller already derived it
+	async function tryPassword(key?: CryptoKey) {
 		if (!passwordInput.trim() || !pasteData) return;
 
 		const ciphertext = burnedCiphertext ?? pasteData.content;
 		if (ciphertext === null) {
 			// Burn paste not burned yet: confirm first, then the password is used on the /burn result
 			errorMessage = '';
+			if (burnConfirmed) {
+				await burnAndOpen();
+				return;
+			}
 			viewState = 'burnWarning';
 			return;
 		}
@@ -254,7 +273,8 @@
 			const decryptedContent = await decryptPasswordPaste(
 				ciphertext,
 				passwordInput,
-				pasteData.salt!
+				pasteData.salt!,
+				key
 			);
 
 			content = decryptedContent;
@@ -273,13 +293,70 @@
 	// Confirm burn and view - uses atomic burn endpoint to ensure paste is only viewed once
 	async function confirmBurnAndView() {
 		showBurnWarning = false;
+		if (!pasteData || decrypting) return;
+		decrypting = true;
+		try {
+			await burnAndOpen();
+		} finally {
+			decrypting = false;
+		}
+	}
+
+	function wrongPasswordMessage(attemptsLeft: unknown): string {
+		if (typeof attemptsLeft !== 'number') return 'Wrong password. Try again.';
+		if (attemptsLeft === 1) return 'Wrong password. 1 try left before the paste is deleted.';
+		return `Wrong password. ${attemptsLeft} tries left before the paste is deleted.`;
+	}
+
+	// Prove the key to the server, then burn and decrypt. A wrong password or key keeps the
+	// paste on the server, and the reader stays in the prompt to try again.
+	async function burnAndOpen() {
 		if (!pasteData) return;
+		burnConfirmed = true;
+		const isPassword = pasteData.hasPassword;
+		const promptState = isPassword ? 'needPassword' : 'needKey';
+		if (!isPassword && !manualKey.trim()) {
+			manualKey = window.location.hash.slice(1);
+		}
+
+		// PERF: the password key costs 600k PBKDF2 rounds, so it is derived once and used for
+		// both the proof and the decrypt.
+		let key: CryptoKey;
+		let access: string;
+		try {
+			key = isPassword
+				? await deriveKeyFromPassword(passwordInput, pasteData.salt!)
+				: await base64ToKey(manualKey.trim());
+			({ access } = await deriveAccessProof(key));
+		} catch {
+			viewState = promptState;
+			errorMessage = isPassword
+				? 'Could not use this password.'
+				: 'This is not a valid decryption key.';
+			return;
+		}
 
 		try {
-			// Atomically delete and retrieve the paste via burn endpoint
 			const pasteId = $page.params.id;
-			const burnResponse = await fetch(`/api/paste/${pasteId}/burn`, { method: 'POST' });
+			const burnResponse = await fetch(`/api/paste/${pasteId}/burn`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ access })
+			});
 
+			if (burnResponse.status === 401) {
+				const body = await burnResponse.json().catch(() => ({}));
+				viewState = promptState;
+				errorMessage = isPassword
+					? wrongPasswordMessage(body.attemptsLeft)
+					: 'Wrong key. The paste is still on the server. Check the link and try again.';
+				return;
+			}
+			if (burnResponse.status === 410) {
+				viewState = 'error';
+				errorMessage = 'Too many wrong passwords. The paste was deleted unread.';
+				return;
+			}
 			if (!burnResponse.ok) {
 				viewState = 'error';
 				errorMessage =
@@ -298,17 +375,14 @@
 			return;
 		}
 
-		// A wrong password or key now leaves the reader in the prompt, retrying on burnedCiphertext
-		if (pasteData.hasPassword) {
-			viewState = 'needPassword';
-			await decryptWithPassword();
-			return;
+		// Older pastes have no proof check, so a wrong password or key can still reach this
+		// point. The reader then stays in the prompt, retrying on burnedCiphertext.
+		viewState = promptState;
+		if (isPassword) {
+			await tryPassword(key);
+		} else {
+			await tryManualKey();
 		}
-		if (!manualKey.trim()) {
-			manualKey = window.location.hash.slice(1);
-		}
-		viewState = 'needKey';
-		await decryptWithManualKey();
 	}
 
 	// Select all content in the editor using native DOM Selection API
@@ -380,6 +454,7 @@
 		content = '';
 		errorMessage = '';
 		burnedCiphertext = null;
+		burnConfirmed = false;
 		// A key in the URL replaces one typed earlier, so a corrected link isn't overridden
 		if (window.location.hash.length > 1) manualKey = '';
 
@@ -820,10 +895,11 @@
 				<p class="text-zinc-500 text-sm mb-6">
 					You cannot view it again. Make sure to copy the content if needed.
 				</p>
-				{#if pasteData?.hasPassword || manualKey.trim()}
+				{#if pasteData?.hasPassword}
+					<!-- WHY no key warning: a wrong key is refused by the server and the paste is kept -->
 					<p class="text-orange-400 text-sm mb-6">
-						If the {pasteData?.hasPassword ? 'password' : 'key'} is wrong, you can retry only in this
-						tab. Closing or reloading it loses the paste.
+						A wrong password does not delete the paste. After {MAX_BURN_ATTEMPTS} wrong passwords, it
+						is deleted unread.
 					</p>
 				{/if}
 				<div class="flex gap-3">

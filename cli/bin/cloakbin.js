@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { encrypt, decrypt } from '../src/crypto.js';
+import {
+	encrypt,
+	decrypt,
+	deriveAccessProof,
+	keyFromBase64url,
+	passwordKeyBytes
+} from '../src/crypto.js';
 import { detectLanguage } from '../src/lang-detect.js';
 import { resolveExpiry } from '../src/duration.js';
 import { shareUrl, validateHost as _validateHost } from '../src/host.js';
@@ -235,7 +241,12 @@ async function createPaste(plaintext, flags) {
 		expiry: flags.expiry
 	};
 	if (enc.saltBase64) body.salt = enc.saltBase64;
-	if (flags.burn) body.burnAfterRead = true;
+	if (flags.burn) {
+		body.burnAfterRead = true;
+		// The server stores a hash of a proof derived from the key, so only a reader with the
+		// key or password can burn the paste. Knowing the paste ID is not enough.
+		body.authHash = (await deriveAccessProof(await pasteKeyBytes(enc, flags.password))).authHash;
+	}
 	if (flags.lang) body.language = flags.lang;
 
 	let res;
@@ -288,17 +299,41 @@ function parsePasteRef(ref, defaultHost) {
 	}
 }
 
-async function burnPaste(host, id) {
+/** Raw key bytes of a paste: the URL key, or the password's key at the current rounds. */
+async function pasteKeyBytes({ keyBase64url, saltBase64 }, password) {
+	if (password) return passwordKeyBytes(password, saltBase64);
+	return keyFromBase64url(keyBase64url);
+}
+
+async function burnPaste(host, id, access) {
 	let res;
 	try {
 		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}/burn`, {
 			method: 'POST',
-			headers: { 'User-Agent': UA }
+			headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
+			body: JSON.stringify({ access })
 		});
 	} catch (err) {
 		fail(`network error: ${err.message}`);
 	}
-	if (res.status === 404 || res.status === 410) {
+	if (res.status === 401) {
+		let left = null;
+		try {
+			left = (await res.json()).attemptsLeft;
+		} catch {
+			/* ignore */
+		}
+		if (typeof left === 'number') {
+			fail(
+				`wrong password; the paste was kept. ${left} ${left === 1 ? 'try' : 'tries'} left before it is deleted`
+			);
+		}
+		fail('wrong key for this paste; the paste was kept. Check the link');
+	}
+	if (res.status === 410) {
+		fail('too many wrong passwords; the paste was deleted unread');
+	}
+	if (res.status === 404) {
 		fail('paste was already read and deleted');
 	}
 	if (res.status !== 200) fail(`HTTP ${res.status}`);
@@ -362,7 +397,12 @@ async function getPaste(ref, flags) {
 		if (!flags.burn) {
 			fail('this paste is burn-after-read; reading it deletes it. Re-run with --burn to read it.');
 		}
-		data = await burnPaste(host, id);
+		const keyBytes = await pasteKeyBytes(
+			{ keyBase64url, saltBase64: data.salt },
+			hasPassword ? flags.password : null
+		);
+		const { access } = await deriveAccessProof(keyBytes);
+		data = await burnPaste(host, id, access);
 	}
 
 	let plaintext;

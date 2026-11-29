@@ -192,3 +192,39 @@ export async function decrypt(contentBase64, opts = {}) {
 
 	return new TextDecoder().decode(plainBytes);
 }
+
+// HKDF label for the burn access proof. Must match src/lib/crypto.ts.
+const ACCESS_PROOF_INFO = 'cloakbin access v1';
+
+/**
+ * Derive the burn access proof from the raw 32-byte paste key.
+ * Returns { access, authHash }: access goes to POST /api/paste/:id/burn, authHash is sent at create.
+ * The server can check that a reader holds the key without learning it.
+ */
+export async function deriveAccessProof(rawKeyBytes) {
+	const crypto = getCrypto();
+	const ikm = await crypto.subtle.importKey('raw', rawKeyBytes, 'HKDF', false, ['deriveBits']);
+	const access = new Uint8Array(
+		await crypto.subtle.deriveBits(
+			{
+				name: 'HKDF',
+				hash: 'SHA-256',
+				salt: new Uint8Array(0),
+				info: new TextEncoder().encode(ACCESS_PROOF_INFO)
+			},
+			ikm,
+			256
+		)
+	);
+	const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', access));
+	return {
+		access: keyToBase64url(access),
+		authHash: Buffer.from(digest).toString('hex')
+	};
+}
+
+/** Raw key bytes for a password, at the current PBKDF2 rounds. Used for the access proof. */
+export async function passwordKeyBytes(password, saltBase64) {
+	const key = await deriveKeyFromPassword(password, fromBase64(saltBase64));
+	return new Uint8Array(await getCrypto().subtle.exportKey('raw', key));
+}

@@ -6,9 +6,11 @@
 import { env } from '$env/dynamic/private';
 import mongoose, { Schema, Document, Model } from 'mongoose';
 import { nanoid } from 'nanoid';
+import { MAX_BURN_ATTEMPTS } from '../types';
 import type {
 	AdminAdapter,
 	AdminPasteStats,
+	BurnResult,
 	CreatePasteInput,
 	DailyCount,
 	Paste,
@@ -27,6 +29,22 @@ interface PasteDocument extends Omit<Document, '_id'> {
 	salt: string | null;
 	burnAfterRead: boolean;
 	language: string;
+	authHash: string | null;
+	failedAttempts: number;
+}
+
+/** Public fields only: authHash and failedAttempts never leave the adapter. */
+function toPaste(doc: PasteDocument): Paste {
+	return {
+		id: doc._id,
+		content: doc.content,
+		createdAt: doc.createdAt,
+		expiresAt: doc.expiresAt,
+		hasPassword: doc.hasPassword,
+		salt: doc.salt,
+		burnAfterRead: doc.burnAfterRead,
+		language: doc.language || 'plaintext'
+	};
 }
 
 // Mongoose schema
@@ -39,7 +57,10 @@ const pasteSchema = new Schema<PasteDocument>(
 		hasPassword: { type: Boolean, default: false },
 		salt: { type: String, default: null },
 		burnAfterRead: { type: Boolean, default: false },
-		language: { type: String, default: 'plaintext' }
+		language: { type: String, default: 'plaintext' },
+		// SECURITY: hash of the burn proof and the count of wrong proofs. Never returned.
+		authHash: { type: String, default: null },
+		failedAttempts: { type: Number, default: 0 }
 	},
 	{
 		// TTL index: MongoDB automatically deletes documents when expiresAt is reached
@@ -116,7 +137,9 @@ export class MongoDBAdapter implements AdminAdapter {
 				hasPassword: input.hasPassword ?? false,
 				salt: input.salt ?? null,
 				burnAfterRead: input.burnAfterRead ?? false,
-				language: input.language ?? 'plaintext'
+				language: input.language ?? 'plaintext',
+				authHash: input.authHash ?? null,
+				failedAttempts: 0
 			});
 
 			await paste.save();
@@ -181,34 +204,46 @@ export class MongoDBAdapter implements AdminAdapter {
 		}
 	}
 
-	async burnPaste(id: string): Promise<Result<Paste | null>> {
+	async burnPaste(id: string, accessHash: string | null): Promise<Result<BurnResult>> {
 		try {
 			await connectDB();
 			const Model = getModel();
+			const live = { _id: id, burnAfterRead: true, expiresAt: { $gt: new Date() } };
+			// WHY $not/$gte: also matches documents written before failedAttempts existed.
+			const underLimit = { failedAttempts: { $not: { $gte: MAX_BURN_ATTEMPTS } } };
 
-			// Atomically find, verify burnAfterRead, and delete in one operation
+			// One atomic delete: a matching proof under the attempt limit, or a legacy paste
+			// with no proof set ({authHash: null} also matches a missing field).
 			const doc = await Model.findOneAndDelete({
-				_id: id,
-				burnAfterRead: true,
-				expiresAt: { $gt: new Date() }
+				...live,
+				$or: [...(accessHash ? [{ authHash: accessHash, ...underLimit }] : []), { authHash: null }]
 			});
+			if (doc) return { success: true, data: { status: 'burned', paste: toPaste(doc) } };
 
-			if (!doc) {
-				return { success: true, data: null };
+			const current = await Model.findOne(live, { hasPassword: 1, authHash: 1 }).lean();
+			if (!current) return { success: true, data: { status: 'notFound' } };
+			if (accessHash === null) return { success: true, data: { status: 'proofRequired' } };
+			// A link key is 256 random bits, so a wrong proof cannot be a guess worth limiting.
+			if (!current.hasPassword) {
+				return { success: true, data: { status: 'wrongProof', attemptsLeft: null } };
 			}
 
-			const paste: Paste = {
-				id: doc._id,
-				content: doc.content,
-				createdAt: doc.createdAt,
-				expiresAt: doc.expiresAt,
-				hasPassword: doc.hasPassword,
-				salt: doc.salt,
-				burnAfterRead: doc.burnAfterRead,
-				language: doc.language || 'plaintext'
+			// Count the miss atomically. The filter excludes the right proof, so a right and a
+			// wrong attempt racing can never both act on the paste.
+			const counted = await Model.findOneAndUpdate(
+				{ ...live, authHash: { $nin: [null, accessHash] }, ...underLimit },
+				{ $inc: { failedAttempts: 1 } },
+				{ returnDocument: 'after', projection: { failedAttempts: 1 } }
+			).lean();
+			if (!counted) return { success: true, data: { status: 'notFound' } };
+			if (counted.failedAttempts >= MAX_BURN_ATTEMPTS) {
+				await Model.deleteOne({ _id: id, failedAttempts: { $gte: MAX_BURN_ATTEMPTS } });
+				return { success: true, data: { status: 'deletedAfterTooManyAttempts' } };
+			}
+			return {
+				success: true,
+				data: { status: 'wrongProof', attemptsLeft: MAX_BURN_ATTEMPTS - counted.failedAttempts }
 			};
-
-			return { success: true, data: paste };
 		} catch (error) {
 			console.error('MongoDB burnPaste error:', error);
 			return { success: false, error: 'Failed to burn paste' };

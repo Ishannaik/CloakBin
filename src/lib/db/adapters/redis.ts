@@ -3,7 +3,7 @@
  * Fast key-value store with built-in TTL support
  */
 
-import type { DatabaseAdapter, CreatePasteInput, Paste, Result } from '../types';
+import type { BurnResult, DatabaseAdapter, CreatePasteInput, Paste, Result } from '../types';
 
 // TODO: Add redis dependency: pnpm add redis
 // TODO: Use REDIS_URL from environment variables
@@ -36,8 +36,11 @@ export class RedisAdapter implements DatabaseAdapter {
 		throw new Error('TODO: Implement deletePaste');
 	}
 
-	async burnPaste(id: string): Promise<Result<Paste | null>> {
-		// TODO: Implement
+	async burnPaste(id: string, accessHash: string | null): Promise<Result<BurnResult>> {
+		// TODO: Implement. Same rules as the MongoDB adapter (see BurnResult in ../types):
+		// - a paste with authHash burns only when accessHash matches and failedAttempts < MAX_BURN_ATTEMPTS
+		// - a wrong proof on a password paste increments failedAttempts; the last allowed one deletes it
+		// - a paste without authHash burns with or without a proof (legacy)
 		// - Use WATCH/MULTI/EXEC transaction or Lua script for atomicity:
 		//   GET paste:{id}, check burnAfterRead === true, DEL paste:{id}
 		// - Return the paste data if found and burned, null otherwise
