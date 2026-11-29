@@ -51,7 +51,7 @@ cloakbin get 'https://cloakbin.com/abc123' --password 's3cret'
 
 # binary files: the bytes come back exactly with --save (or on stdout)
 cloakbin photo.png
-cloakbin get '<link>' --save photo.png
+cloakbin get '<link>' --save recovered-photo.png
 ```
 
 Files are sent as raw bytes, so binary files round-trip unchanged through the CLI. The web page shows a paste as text, so open binary pastes with `cloakbin get`.

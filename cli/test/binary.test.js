@@ -87,9 +87,11 @@ await test('a binary file comes back byte for byte with get --save', async () =>
 });
 
 await test('binary from stdin with a password comes back exactly on stdout', async () => {
-	const created = await run(['--host', host, '-p', 'pw1'], binary);
+	// Generated per run, so no fixed password sits in the repo
+	const pw = randomBytes(6).toString('hex');
+	const created = await run(['--host', host, '-p', pw], binary);
 	assert.equal(created.status, 0, created.stderr);
-	const got = await run(['get', created.stdout.toString().trim(), '-p', 'pw1']);
+	const got = await run(['get', created.stdout.toString().trim(), '-p', pw]);
 	assert.equal(got.status, 0, got.stderr);
 	assert.ok(got.stdout.equals(binary), 'stdout bytes differ from the original');
 });

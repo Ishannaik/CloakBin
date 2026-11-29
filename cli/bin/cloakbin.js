@@ -1,13 +1,23 @@
 #!/usr/bin/env node
 
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { isUtf8 } from 'node:buffer';
 import { encrypt, decrypt } from '../src/crypto.js';
 import { detectLanguage } from '../src/lang-detect.js';
 import { resolveExpiry } from '../src/duration.js';
 import { shareUrl, validateHost as _validateHost } from '../src/host.js';
 import { parsePasteRef as parsePasteRefRaw } from '../src/paste-ref.js';
 import { statusLine } from '../src/status.js';
+
+// WHY not node:buffer isUtf8: it needs Node 18.14, and the CLI supports all of Node 18
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+function isUtf8(bytes) {
+	try {
+		utf8Decoder.decode(bytes);
+		return true;
+	} catch {
+		return false;
+	}
+}
 
 const VERSION = '0.1.0';
 const DEFAULT_HOST = 'https://cloakbin.com';
