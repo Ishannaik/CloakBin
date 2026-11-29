@@ -51,14 +51,15 @@ async function test(name, fn) {
  * Fake CloakBin server. `outcome` is what the token endpoint answers after one pending poll:
  * 'approve' | 'deny'. `devicePlugin: false` makes /api/auth/device/code a 404 (self-hosted).
  * @param {{ outcome?: 'approve' | 'deny', devicePlugin?: boolean, paste?: string | null,
- *           redirectTo?: string | null }} [options]
+ *           redirectTo?: string | null, tokenRedirectTo?: string | null }} [options]
  * @returns {Promise<FakeServer>}
  */
 function fakeServer({
 	outcome = 'approve',
 	devicePlugin = true,
 	paste = null,
-	redirectTo = null
+	redirectTo = null,
+	tokenRedirectTo = null
 } = {}) {
 	/** @type {SeenRequest[]} */
 	const seen = [];
@@ -84,10 +85,15 @@ function fakeServer({
 					device_code: 'dev123',
 					user_code: 'ABCD2345',
 					verification_uri: `${base}/device`,
-					verification_uri_complete: `${base}/device?user_code=ABCD2345`,
+					// A hostile value: the CLI must not print or open it
+					verification_uri_complete: `${base}/device?user_code=ABCD2345&calc.exe`,
 					expires_in: 600,
 					interval: 1
 				});
+			}
+			if (req.url === '/api/auth/device/token' && tokenRedirectTo) {
+				res.writeHead(307, { location: `${tokenRedirectTo}${req.url}` });
+				return res.end();
 			}
 			if (req.url === '/api/auth/device/token') {
 				/** @type {{ client_id: string, device_code: string }} */
@@ -132,7 +138,7 @@ function fakeServer({
 	return new Promise((resolve) => {
 		server.listen(0, '127.0.0.1', () => {
 			const address = /** @type {import('node:net').AddressInfo} */ (server.address());
-			const host = `http://localhost:${address.port}`;
+			const host = `http://127.0.0.1:${address.port}`;
 			resolve({ host, seen, close: () => server.close() });
 		});
 	});
@@ -197,6 +203,14 @@ async function run() {
 			await assert.rejects(deviceLogin('http://cloakbin.com', { ua: 't', say: () => {} }), /https/);
 		});
 
+		await test('removing a login keeps a newer one saved meanwhile', () => {
+			const e = { CLOAKBIN_CONFIG_DIR: join(dir, 'race') };
+			saveToken('https://paste.example.com', 'newer-token-value-0000000', e);
+			assert.equal(removeToken('https://paste.example.com', e, 'older-token-value-000000'), false);
+			assert.equal(loadToken('https://paste.example.com', e), 'newer-token-value-0000000');
+			assert.equal(removeToken('https://paste.example.com', e, 'newer-token-value-0000000'), true);
+		});
+
 		await test('formats size limits', () => {
 			assert.equal(formatSize(512000), '500 KB');
 			assert.equal(formatSize(10 * 1024 * 1024), '10 MB');
@@ -208,6 +222,8 @@ async function run() {
 				const r = await cli(['login', '--host', srv.host, '--no-browser'], env);
 				assert.equal(r.code, 0, r.stderr);
 				assert.match(r.stderr, /Your code: ABCD-2345/);
+				assert.match(r.stderr, /Approve it here: \S+\/device\?user_code=ABCD2345\n/);
+				assert.doesNotMatch(r.stderr, /calc/);
 				assert.match(r.stderr, /Signed in as dev@example\.com \(free, pastes up to 500 KB\)/);
 				assert.equal(loadToken(srv.host, env), TOKEN);
 			});
@@ -239,6 +255,15 @@ async function run() {
 				mkdirSync(work);
 				writeFileSync(join(work, 'login'), 'not a command');
 				const r = await cli(['./login', '--host', srv.host], env, '', work);
+				assert.equal(r.code, 0, r.stderr);
+				assert.match(r.stdout, /Paste123#/);
+			});
+
+			await test('a file named "constructor" is a file, not a command', async () => {
+				const work = join(dir, 'work2');
+				mkdirSync(work);
+				writeFileSync(join(work, 'constructor'), 'a file');
+				const r = await cli(['constructor', '--host', srv.host], env, '', work);
 				assert.equal(r.code, 0, r.stderr);
 				assert.match(r.stdout, /Paste123#/);
 			});
@@ -290,7 +315,7 @@ async function run() {
 		}
 
 		const target = await fakeServer();
-		const bouncer = await fakeServer({ redirectTo: target.host.replace('localhost', '127.0.0.1') });
+		const bouncer = await fakeServer({ redirectTo: target.host.replace('127.0.0.1', 'localhost') });
 		try {
 			await test('a request with the login does not follow a redirect', async () => {
 				saveToken(bouncer.host, TOKEN, env);
@@ -302,6 +327,22 @@ async function run() {
 		} finally {
 			bouncer.close();
 			target.close();
+		}
+
+		const sink = await fakeServer();
+		const tokenBouncer = await fakeServer({
+			tokenRedirectTo: sink.host.replace('127.0.0.1', 'localhost')
+		});
+		try {
+			await test('polling never follows a redirect with the device code', async () => {
+				const r = await cli(['login', '--host', tokenBouncer.host, '--no-browser'], env);
+				assert.equal(r.code, 1);
+				assert.equal(sink.seen.length, 0);
+				assert.equal(loadToken(tokenBouncer.host, env), null);
+			});
+		} finally {
+			tokenBouncer.close();
+			sink.close();
 		}
 
 		const denied = await fakeServer({ outcome: 'deny' });

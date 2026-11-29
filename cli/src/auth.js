@@ -16,6 +16,9 @@ import { join } from 'node:path';
 export const CLIENT_ID = 'cloakbin-cli';
 const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const USER_CODE = /^[A-Za-z0-9-]{4,16}$/;
+// Characters a shell or cmd.exe could read as syntax. Such a URL is printed but not opened.
+const UNSAFE_FOR_OPENER = /[\s"'`^&|<>%!$;(){}\\]/;
 
 /** @typedef {Record<string, string | undefined>} Env */
 /** @typedef {{ token: string, savedAt: string }} SavedLogin */
@@ -128,16 +131,19 @@ export function saveToken(host, token, env = process.env) {
 }
 
 /**
- * Forget the token for this server. Returns true when one was saved.
+ * Forget the token for this server. Returns true when one was removed.
  * @param {string} host
  * @param {Env} [env]
+ * @param {string} [onlyIf] remove only when the saved token is still this one
  * @returns {boolean}
  */
-export function removeToken(host, env = process.env) {
+export function removeToken(host, env = process.env, onlyIf = undefined) {
 	const origin = tokenOrigin(host);
 	if (!origin) return false;
 	const data = readAll(env);
 	if (!(origin in data)) return false;
+	// WHY: another `cloakbin login` may have saved a newer login while we waited on the server
+	if (onlyIf !== undefined && data[origin].token !== onlyIf) return false;
 	delete data[origin];
 	writeAll(data, env);
 	return true;
@@ -162,12 +168,14 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  * @param {string} url
  */
 export function openBrowser(url) {
+	if (!/^https?:\/\//.test(url) || UNSAFE_FOR_OPENER.test(url)) return;
+	// WHY rundll32 on Windows: `cmd /c start` parses the URL as a command line.
 	/** @type {[string, string[]]} */
 	const [cmd, args] =
 		process.platform === 'darwin'
 			? ['open', [url]]
 			: process.platform === 'win32'
-				? ['cmd', ['/c', 'start', '""', url]]
+				? ['rundll32', ['url.dll,FileProtocolHandler', url]]
 				: ['xdg-open', [url]];
 	try {
 		const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
@@ -188,6 +196,8 @@ async function postJson(url, body, ua) {
 	return fetch(url, {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json', 'User-Agent': ua },
+		// SECURITY: a redirect would resend the body (the device code) to another server
+		redirect: 'error',
 		body: JSON.stringify(body)
 	});
 }
@@ -230,15 +240,11 @@ export async function deviceLogin(host, { ua, say, open, wait = sleep }) {
 	const userCode = code.user_code;
 	if (!deviceCode || !userCode) throw new Error('server sent an invalid login response');
 
-	// SECURITY: only open a page on the server we are logging in to.
-	const origin = new URL(host).origin;
-	let link = `${host}/device?user_code=${encodeURIComponent(userCode)}`;
-	try {
-		const complete = code.verification_uri_complete;
-		if (complete && new URL(complete).origin === origin) link = complete;
-	} catch {
-		/* keep the link built from host */
-	}
+	// SECURITY: the link is built here from --host and a plain code. The server's own
+	// verification_uri_complete is ignored, so a server cannot put anything into the URL
+	// that is printed or handed to the system browser opener.
+	if (!USER_CODE.test(userCode)) throw new Error('server sent an invalid login code');
+	const link = `${host}/device?user_code=${encodeURIComponent(userCode)}`;
 	const shown = userCode.length === 8 ? `${userCode.slice(0, 4)}-${userCode.slice(4)}` : userCode;
 
 	say(`Your code: ${shown}`);

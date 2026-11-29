@@ -262,6 +262,7 @@ async function createPaste(plaintext, flags) {
 	if (flags.burn) body.burnAfterRead = true;
 	if (flags.lang) body.language = flags.lang;
 
+	const login = accountHeader(flags.host, flags);
 	let res;
 	try {
 		res = await fetch(`${flags.host}/api/paste`, {
@@ -269,9 +270,9 @@ async function createPaste(plaintext, flags) {
 			headers: {
 				'Content-Type': 'application/json',
 				'User-Agent': UA,
-				...accountHeader(flags.host, flags)
+				...login
 			},
-			redirect: redirectMode(flags.host, flags),
+			redirect: redirectFor(login),
 			body: JSON.stringify(body)
 		});
 	} catch (err) {
@@ -284,7 +285,7 @@ async function createPaste(plaintext, flags) {
 			const j = await res.json();
 			if (j && j.error) msg = j.error;
 			// The server's own hint points at the website; from the CLI, signing in is the fix.
-			if (j && j.requiresAuth && !accountHeader(flags.host, flags).Authorization) {
+			if (j && j.requiresAuth && !login.Authorization) {
 				msg = `${msg.replace(/\s*Sign up[^.]*\.?$/i, '')} Sign in for a larger limit: cloakbin login`;
 			}
 		} catch {
@@ -319,12 +320,13 @@ function parsePasteRef(ref, defaultHost) {
 }
 
 async function burnPaste(host, id, flags) {
+	const login = accountHeader(host, flags);
 	let res;
 	try {
 		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}/burn`, {
 			method: 'POST',
-			headers: { 'User-Agent': UA, ...accountHeader(host, flags) },
-			redirect: redirectMode(host, flags)
+			headers: { 'User-Agent': UA, ...login },
+			redirect: redirectFor(login)
 		});
 	} catch (err) {
 		fail(`network error: ${err.message}`);
@@ -343,19 +345,20 @@ async function burnPaste(host, id, flags) {
 async function getPaste(ref, flags) {
 	const { id, keyBase64url, host } = parsePasteRef(ref, flags.host);
 
+	const login = accountHeader(host, flags);
 	let res;
 	try {
 		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}`, {
 			method: 'GET',
-			headers: { 'User-Agent': UA, ...accountHeader(host, flags) },
-			redirect: redirectMode(host, flags)
+			headers: { 'User-Agent': UA, ...login },
+			redirect: redirectFor(login)
 		});
 	} catch (err) {
 		fail(`network error: ${err.message}`);
 	}
 
 	// An ended login should not stop you reading a paste anyone with the link can read.
-	if (res.status === 401 && accountHeader(host, flags).Authorization) {
+	if (res.status === 401 && login.Authorization) {
 		process.stderr.write('Your login has ended (run cloakbin login); reading without it.\n');
 		return getPaste(ref, { ...flags, anon: true });
 	}
@@ -451,9 +454,10 @@ function accountHeader(host, flags) {
 /**
  * SECURITY: a request that carries the login never follows a redirect, so the token cannot be
  * forwarded to another server, whatever the Node version does with headers on redirect.
+ * @param {{ Authorization?: string }} login
  */
-function redirectMode(host, flags) {
-	return accountHeader(host, flags).Authorization ? 'error' : 'follow';
+function redirectFor(login) {
+	return login.Authorization ? 'error' : 'follow';
 }
 
 const say = (line) => process.stderr.write(line + '\n');
@@ -491,7 +495,7 @@ async function whoamiCommand(flags) {
 		fail(`could not check the login: ${err.message}`);
 	}
 	if (!me) {
-		removeToken(flags.host);
+		removeToken(flags.host, process.env, token);
 		say(`Your login for ${flags.host} has ended. Run cloakbin login to sign in again.`);
 		process.exit(1);
 	}
@@ -511,7 +515,7 @@ async function logoutCommand(flags) {
 	} catch {
 		/* reported below */
 	}
-	removeToken(flags.host);
+	removeToken(flags.host, process.env, token);
 	if (ended) say('Signed out.');
 	else
 		say(
@@ -533,7 +537,9 @@ async function main() {
 		process.exit(0);
 	}
 
-	const accountCommand = ACCOUNT_COMMANDS[positionals[0]];
+	const accountCommand = Object.hasOwn(ACCOUNT_COMMANDS, positionals[0])
+		? ACCOUNT_COMMANDS[/** @type {keyof typeof ACCOUNT_COMMANDS} */ (positionals[0])]
+		: undefined;
 	// WHY: the command wins over a file with the same name, as in git. Upload such a file
 	// with a path: cloakbin ./login
 	if (accountCommand && positionals.length === 1) {
