@@ -8,6 +8,10 @@ All notable changes to CloakBin are documented here. Format based on
 
 ### Added
 
+- CLI: `cloakbin login`, `whoami` and `logout`. Login uses a device code you approve in the
+  browser, so pastes from the CLI use your cloakbin.com account's limits. The login is
+  stored per server with mode 600 and sent only to that server over https. `--anon`
+  leaves it off for one command.
 - `CREATE_REQUIRES_LOGIN=true` limits paste creation to signed-in members. Anonymous
   `POST /api/paste` returns 401 and the home page sends visitors to `/login`. Reading a
   paste by link stays open, and encryption is unchanged. Off by default.

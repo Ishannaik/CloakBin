@@ -7,6 +7,17 @@ import { resolveExpiry } from '../src/duration.js';
 import { shareUrl, validateHost as _validateHost } from '../src/host.js';
 import { parsePasteRef as parsePasteRefRaw } from '../src/paste-ref.js';
 import { statusLine } from '../src/status.js';
+import {
+	authHeader,
+	deviceLogin,
+	formatSize,
+	loadToken,
+	openBrowser,
+	removeToken,
+	saveToken,
+	serverLogout,
+	whoami
+} from '../src/auth.js';
 
 const VERSION = '0.1.0';
 const DEFAULT_HOST = 'https://cloakbin.com';
@@ -20,6 +31,9 @@ Usage:
   cloakbin [file] [flags]          Encrypt and upload (file, -, or stdin)
   cloakbin get <url-or-id> [flags] Fetch and decrypt a paste
   cat file | cloakbin [flags]      Encrypt from pipe
+  cloakbin login                   Sign in, so your pastes use your account's limits
+  cloakbin whoami                  Show the signed-in account and its paste size limit
+  cloakbin logout                  Sign out on this machine and on the server
 
 Flags:
   -e, --expiry <bucket|duration>   Expiry: 1h|24h|7d|30d|1y or e.g. 2h30m, 3d (default: 7d)
@@ -30,6 +44,8 @@ Flags:
       --host <url>                 API host (default: https://cloakbin.com)
       --save <file>                Write decrypted output to a file instead of stdout
       --force                      Overwrite an existing file when used with --save
+      --anon                       Do not use your login for this command
+      --no-browser                 login: print the link instead of opening a browser
   -h, --help                       Show help
   -v, --version                    Show version
 `;
@@ -55,6 +71,8 @@ function parseArgs(argv) {
 		host: DEFAULT_HOST,
 		save: null,
 		force: false,
+		anon: false,
+		noBrowser: false,
 		help: false,
 		version: false
 	};
@@ -123,6 +141,12 @@ function parseArgs(argv) {
 					break;
 				case 'force':
 					flags.force = true;
+					break;
+				case 'anon':
+					flags.anon = true;
+					break;
+				case 'no-browser':
+					flags.noBrowser = true;
 					break;
 				default:
 					fail(`unknown flag --${name}`);
@@ -244,7 +268,8 @@ async function createPaste(plaintext, flags) {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
-				'User-Agent': UA
+				'User-Agent': UA,
+				...accountHeader(flags.host, flags)
 			},
 			body: JSON.stringify(body)
 		});
@@ -257,6 +282,10 @@ async function createPaste(plaintext, flags) {
 		try {
 			const j = await res.json();
 			if (j && j.error) msg = j.error;
+			// The server's own hint points at the website; from the CLI, signing in is the fix.
+			if (j && j.requiresAuth && !accountHeader(flags.host, flags).Authorization) {
+				msg = `${msg.replace(/\s*Sign up[^.]*\.?$/i, '')} Sign in for a larger limit: cloakbin login`;
+			}
 		} catch {
 			/* ignore */
 		}
@@ -288,12 +317,12 @@ function parsePasteRef(ref, defaultHost) {
 	}
 }
 
-async function burnPaste(host, id) {
+async function burnPaste(host, id, flags) {
 	let res;
 	try {
 		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}/burn`, {
 			method: 'POST',
-			headers: { 'User-Agent': UA }
+			headers: { 'User-Agent': UA, ...accountHeader(host, flags) }
 		});
 	} catch (err) {
 		fail(`network error: ${err.message}`);
@@ -316,7 +345,7 @@ async function getPaste(ref, flags) {
 	try {
 		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}`, {
 			method: 'GET',
-			headers: { 'User-Agent': UA }
+			headers: { 'User-Agent': UA, ...accountHeader(host, flags) }
 		});
 	} catch (err) {
 		fail(`network error: ${err.message}`);
@@ -362,7 +391,7 @@ async function getPaste(ref, flags) {
 		if (!flags.burn) {
 			fail('this paste is burn-after-read; reading it deletes it. Re-run with --burn to read it.');
 		}
-		data = await burnPaste(host, id);
+		data = await burnPaste(host, id, flags);
 	}
 
 	let plaintext;
@@ -405,6 +434,76 @@ async function getPaste(ref, flags) {
 	}
 }
 
+/** The saved login for this exact server, unless --anon. */
+function accountHeader(host, flags) {
+	return flags.anon ? {} : authHeader(host);
+}
+
+const say = (line) => process.stderr.write(line + '\n');
+
+async function loginCommand(flags) {
+	const token = await deviceLogin(flags.host, {
+		ua: UA,
+		say,
+		open: flags.noBrowser || !process.stderr.isTTY ? undefined : openBrowser
+	});
+	saveToken(flags.host, token);
+	const me = await whoami(flags.host, token, UA).catch(() => null);
+	if (me) {
+		say(
+			statusLine(
+				'✅',
+				`Signed in as ${me.email} (${me.plan}, pastes up to ${formatSize(me.maxPasteBytes)})`
+			).trimEnd()
+		);
+	} else {
+		say(statusLine('✅', 'Signed in').trimEnd());
+	}
+}
+
+async function whoamiCommand(flags) {
+	const token = loadToken(flags.host);
+	if (!token) {
+		say(`Not signed in to ${flags.host}. Pastes are anonymous (run cloakbin login to sign in).`);
+		return;
+	}
+	let me;
+	try {
+		me = await whoami(flags.host, token, UA);
+	} catch (err) {
+		fail(`could not check the login: ${err.message}`);
+	}
+	if (!me) {
+		removeToken(flags.host);
+		say(`Your login for ${flags.host} has ended. Run cloakbin login to sign in again.`);
+		process.exit(1);
+	}
+	process.stdout.write(`${me.email}\n`);
+	say(`Plan: ${me.plan}. Pastes up to ${formatSize(me.maxPasteBytes)}.`);
+}
+
+async function logoutCommand(flags) {
+	const token = loadToken(flags.host);
+	if (!token) {
+		say(`Not signed in to ${flags.host}.`);
+		return;
+	}
+	let ended = false;
+	try {
+		ended = await serverLogout(flags.host, token, UA);
+	} catch {
+		/* reported below */
+	}
+	removeToken(flags.host);
+	if (ended) say('Signed out.');
+	else
+		say(
+			'Signed out on this machine. The server could not be reached; the login ends when it expires.'
+		);
+}
+
+const ACCOUNT_COMMANDS = { login: loginCommand, whoami: whoamiCommand, logout: logoutCommand };
+
 async function main() {
 	const { flags, positionals } = parseArgs(process.argv.slice(2));
 
@@ -415,6 +514,14 @@ async function main() {
 	if (flags.version) {
 		process.stdout.write(`cloakbin ${VERSION}\n`);
 		process.exit(0);
+	}
+
+	const accountCommand = ACCOUNT_COMMANDS[positionals[0]];
+	// WHY: the command wins over a file with the same name, as in git. Upload such a file
+	// with a path: cloakbin ./login
+	if (accountCommand && positionals.length === 1) {
+		await accountCommand(flags);
+		return;
 	}
 
 	if (positionals[0] === 'get') {
