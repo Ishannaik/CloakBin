@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { isUtf8 } from 'node:buffer';
 import { encrypt, decrypt } from '../src/crypto.js';
 import { detectLanguage } from '../src/lang-detect.js';
 import { resolveExpiry } from '../src/duration.js';
@@ -175,13 +176,15 @@ function readStdin() {
 	return new Promise((resolve, reject) => {
 		const chunks = [];
 		process.stdin.on('data', (c) => chunks.push(c));
-		process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+		process.stdin.on('end', () => resolve(Buffer.concat(chunks)));
 		process.stdin.on('error', reject);
 	});
 }
 
 /**
- * @returns {Promise<{ content: string, filename: string|null } | null>}
+ * @returns {Promise<{ content: Buffer, filename: string|null } | null>}
+ * WHY a Buffer: reading as UTF-8 replaced every invalid byte with a 3-byte U+FFFD, so binary
+ * files grew and came back corrupted.
  * filename is set only when input came from a real file argument (not `-` / stdin).
  */
 async function readInput(positionals) {
@@ -192,7 +195,7 @@ async function readInput(positionals) {
 
 	if (fileArg && fileArg !== '-') {
 		try {
-			const content = readFileSync(fileArg, 'utf8');
+			const content = readFileSync(fileArg);
 			return { content, filename: fileArg };
 		} catch (err) {
 			fail(`cannot read file: ${fileArg} (${err.message})`);
@@ -370,10 +373,11 @@ async function getPaste(ref, flags) {
 		if (hasPassword) {
 			plaintext = await decrypt(data.content, {
 				password: flags.password,
-				saltBase64: data.salt
+				saltBase64: data.salt,
+				raw: true
 			});
 		} else {
-			plaintext = await decrypt(data.content, { keyBase64url });
+			plaintext = await decrypt(data.content, { keyBase64url, raw: true });
 		}
 	} catch (err) {
 		fail(err.message);
@@ -430,8 +434,13 @@ async function main() {
 		process.stderr.write(usage());
 		process.exit(1);
 	}
-	if (input.content === '') {
+	if (input.content.length === 0) {
 		fail('no input');
+	}
+	if (!isUtf8(input.content)) {
+		process.stderr.write(
+			'Note: binary input. `cloakbin get --save <file>` restores it byte for byte; the web page shows it as text.\n'
+		);
 	}
 
 	// auto-detect language from real file when --lang not given
