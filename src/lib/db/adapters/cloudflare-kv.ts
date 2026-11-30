@@ -12,7 +12,7 @@ export class CloudflareKVAdapter implements DatabaseAdapter {
 	// TODO: Accept KVNamespace in constructor
 	// constructor(private kv: KVNamespace) {}
 
-	async createPaste(input: CreatePasteInput): Promise<Result<{ id: string }>> {
+	async createPaste(_input: CreatePasteInput): Promise<Result<{ id: string }>> {
 		// TODO: Implement
 		// - Generate unique ID with nanoid
 		// - Create paste object with hasPassword, salt, burnAfterRead fields
@@ -21,7 +21,7 @@ export class CloudflareKVAdapter implements DatabaseAdapter {
 		throw new Error('TODO: Implement createPaste');
 	}
 
-	async getPaste(id: string): Promise<Result<Paste | null>> {
+	async getPaste(_id: string): Promise<Result<Paste | null>> {
 		// TODO: Implement
 		// - kv.get(id, 'json')
 		// - Parse paste including hasPassword, salt, burnAfterRead fields
@@ -29,13 +29,13 @@ export class CloudflareKVAdapter implements DatabaseAdapter {
 		throw new Error('TODO: Implement getPaste');
 	}
 
-	async deletePaste(id: string): Promise<Result<void>> {
+	async deletePaste(_id: string): Promise<Result<void>> {
 		// TODO: Implement
 		// - kv.delete(id)
 		throw new Error('TODO: Implement deletePaste');
 	}
 
-	async burnPaste(id: string, accessHash: string | null): Promise<Result<BurnResult>> {
+	async burnPaste(_id: string, _accessHash: string | null): Promise<Result<BurnResult>> {
 		// TODO: Implement. Same rules as the MongoDB adapter (see BurnResult in ../types):
 		// - a paste with authHash burns only when accessHash matches and failedAttempts < MAX_BURN_ATTEMPTS
 		// - a wrong proof on a password paste increments failedAttempts; the last allowed one deletes it

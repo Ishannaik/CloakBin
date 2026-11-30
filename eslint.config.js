@@ -27,8 +27,19 @@ export default [
 		},
 		rules: {
 			...ts.configs.recommended.rules,
-			'@typescript-eslint/no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
-			'no-console': 'warn'
+			// The base rule does not understand TypeScript (it flags parameter names in function
+			// types); the TS-aware rule replaces it.
+			'no-unused-vars': 'off',
+			'@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
+			// Server code reports failures with console.warn/error on purpose.
+			'no-console': ['error', { allow: ['warn', 'error'] }]
+		}
+	},
+	{
+		// The CLI test scripts run under plain node and print their results.
+		files: ['cli/test/**/*.js'],
+		rules: {
+			'no-console': ['error', { allow: ['log', 'warn', 'error'] }]
 		}
 	},
 	{
@@ -43,10 +54,14 @@ export default [
 			}
 		},
 		plugins: {
-			svelte
+			svelte,
+			'@typescript-eslint': ts
 		},
 		rules: {
-			...svelte.configs.recommended.rules
+			...svelte.configs.recommended.rules,
+			// Same as for .ts: the base rule misreads type-only names in <script lang="ts">.
+			'no-unused-vars': 'off',
+			'@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }]
 		}
 	},
 	{

@@ -26,14 +26,12 @@ function getAdapter(): DatabaseAdapter {
 
 	switch (dbType) {
 		case 'memory':
-			console.log('Using Memory adapter (data will be lost on restart)');
 			return new MemoryAdapter();
 
 		case 'mongodb':
 			if (!env.MONGODB_URI) {
 				throw new Error('MONGODB_URI is required when DB_TYPE=mongodb');
 			}
-			console.log('Using MongoDB adapter');
 			return new MongoDBAdapter();
 
 		default:

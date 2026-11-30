@@ -14,9 +14,9 @@ function stubReducedMotion(reduced: boolean) {
 function stubRaf() {
 	const ids = new Set<number>();
 	let cancelled = false;
-	let pending: FrameRequestCallback | null = null;
+	let pending: ((time: number) => void) | null = null;
 
-	vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+	vi.stubGlobal('requestAnimationFrame', (callback: (time: number) => void) => {
 		pending = callback;
 		const id = ids.size + 1;
 		ids.add(id);

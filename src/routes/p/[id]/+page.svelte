@@ -52,7 +52,6 @@
 	let pasteMetadata = $state<{ createdAt: string; expiresAt: string } | null>(null);
 	let passwordInput = $state('');
 	let selectAllAnnouncement = $state('');
-	let showBurnWarning = $state(false);
 	let pasteData = $state<{
 		// null for burn-after-read pastes: GET never returns their content
 		content: string | null;
@@ -284,7 +283,7 @@
 			createdAt = new Date(pasteData.createdAt);
 			expiresAt = new Date(pasteData.expiresAt);
 			viewState = 'success';
-		} catch (e) {
+		} catch {
 			errorMessage =
 				burnedCiphertext !== null
 					? 'Wrong password. Try again.'
@@ -294,7 +293,6 @@
 
 	// Confirm burn and view - uses atomic burn endpoint to ensure paste is only viewed once
 	async function confirmBurnAndView() {
-		showBurnWarning = false;
 		if (!pasteData || decrypting) return;
 		decrypting = true;
 		try {

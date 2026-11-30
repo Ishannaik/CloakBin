@@ -8,7 +8,7 @@ import { resolveMaxPasteBytes } from '$lib/server/maxPasteBytes';
 export const load: PageServerLoad = async ({ locals }) => {
 	if (!locals.isAdmin) throw redirect(302, '/admin/login');
 	// Check database connection
-	let dbConnected = false;
+	let dbConnected: boolean;
 	try {
 		const result = await db.healthCheck();
 		dbConnected = result.success;

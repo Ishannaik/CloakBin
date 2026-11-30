@@ -103,6 +103,12 @@
 			}
 		]
 	};
+
+	// Built here rather than in the markup: svelte-eslint-parser finds script blocks with a regex
+	// over the whole file, so a literal script tag pair in the template is parsed as component
+	// code. The closing tag is split because a literal one would end this block.
+	const structuredDataTag =
+		'<script type="application/ld+json">' + jsonLd(structuredData) + '</' + 'script>';
 </script>
 
 <svelte:window onkeydown={handleEasterEggKeydown} />
@@ -164,7 +170,7 @@
 	<meta name="format-detection" content="telephone=no" />
 
 	<!-- Structured Data (JSON-LD) -->
-	{@html `<script type="application/ld+json">${jsonLd(structuredData)}</script>`}
+	{@html structuredDataTag}
 </svelte:head>
 
 <!-- Skip navigation for keyboard / screen reader users -->
