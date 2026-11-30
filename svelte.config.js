@@ -14,7 +14,26 @@ const config = {
 	preprocess: vitePreprocess(),
 
 	kit: {
-		adapter
+		adapter,
+		// SECURITY: the decryption key lives in the URL fragment, so any script that runs on a
+		// page can read it. SvelteKit puts a per-request nonce on its own inline bootstrap script
+		// (a hash on prerendered pages), so script-src needs neither 'unsafe-inline' nor
+		// 'unsafe-eval'. style-src keeps 'unsafe-inline': Svelte transitions (fade, slide) inject
+		// <style> elements at runtime and components render style="" attributes.
+		csp: {
+			mode: 'auto',
+			directives: {
+				'default-src': ['self'],
+				'script-src': ['self'],
+				'style-src': ['self', 'unsafe-inline'],
+				'img-src': ['self', 'data:', 'blob:'],
+				'font-src': ['self', 'data:'],
+				'connect-src': ['self'],
+				'frame-ancestors': ['none'],
+				'base-uri': ['self'],
+				'form-action': ['self']
+			}
+		}
 	}
 };
 
