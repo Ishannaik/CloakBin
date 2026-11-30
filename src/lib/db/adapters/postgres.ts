@@ -28,7 +28,7 @@ export class PostgresAdapter implements DatabaseAdapter {
 	// TODO: Initialize drizzle client in constructor
 	// - Use env var: process.env.DATABASE_URL
 
-	async createPaste(input: CreatePasteInput): Promise<Result<{ id: string }>> {
+	async createPaste(_input: CreatePasteInput): Promise<Result<{ id: string }>> {
 		// TODO: Implement
 		// - Generate unique ID with nanoid
 		// - INSERT INTO pastes (content, expires_at, has_password, salt, burn_after_read)
@@ -36,7 +36,7 @@ export class PostgresAdapter implements DatabaseAdapter {
 		throw new Error('TODO: Implement createPaste');
 	}
 
-	async getPaste(id: string): Promise<Result<Paste | null>> {
+	async getPaste(_id: string): Promise<Result<Paste | null>> {
 		// TODO: Implement
 		// - SELECT WHERE id = ? AND expires_at > NOW()
 		// - UPDATE view_count = view_count + 1
@@ -45,13 +45,13 @@ export class PostgresAdapter implements DatabaseAdapter {
 		throw new Error('TODO: Implement getPaste');
 	}
 
-	async deletePaste(id: string): Promise<Result<void>> {
+	async deletePaste(_id: string): Promise<Result<void>> {
 		// TODO: Implement
 		// - DELETE WHERE id = ?
 		throw new Error('TODO: Implement deletePaste');
 	}
 
-	async burnPaste(id: string, accessHash: string | null): Promise<Result<BurnResult>> {
+	async burnPaste(_id: string, _accessHash: string | null): Promise<Result<BurnResult>> {
 		// TODO: Implement. Same rules as the MongoDB adapter (see BurnResult in ../types):
 		// - a paste with authHash burns only when accessHash matches and failedAttempts < MAX_BURN_ATTEMPTS
 		// - a wrong proof on a password paste increments failedAttempts; the last allowed one deletes it

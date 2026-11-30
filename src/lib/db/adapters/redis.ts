@@ -13,7 +13,7 @@ export class RedisAdapter implements DatabaseAdapter {
 	// - Use env var: process.env.REDIS_URL
 	// - Handle connection errors
 
-	async createPaste(input: CreatePasteInput): Promise<Result<{ id: string }>> {
+	async createPaste(_input: CreatePasteInput): Promise<Result<{ id: string }>> {
 		// TODO: Implement
 		// - Generate unique ID with nanoid
 		// - Use SET with EX option for automatic expiry
@@ -22,7 +22,7 @@ export class RedisAdapter implements DatabaseAdapter {
 		throw new Error('TODO: Implement createPaste');
 	}
 
-	async getPaste(id: string): Promise<Result<Paste | null>> {
+	async getPaste(_id: string): Promise<Result<Paste | null>> {
 		// TODO: Implement
 		// - GET by key (paste:{id})
 		// - Parse JSON (includes hasPassword, salt, burnAfterRead)
@@ -30,13 +30,13 @@ export class RedisAdapter implements DatabaseAdapter {
 		throw new Error('TODO: Implement getPaste');
 	}
 
-	async deletePaste(id: string): Promise<Result<void>> {
+	async deletePaste(_id: string): Promise<Result<void>> {
 		// TODO: Implement
 		// - DEL key
 		throw new Error('TODO: Implement deletePaste');
 	}
 
-	async burnPaste(id: string, accessHash: string | null): Promise<Result<BurnResult>> {
+	async burnPaste(_id: string, _accessHash: string | null): Promise<Result<BurnResult>> {
 		// TODO: Implement. Same rules as the MongoDB adapter (see BurnResult in ../types):
 		// - a paste with authHash burns only when accessHash matches and failedAttempts < MAX_BURN_ATTEMPTS
 		// - a wrong proof on a password paste increments failedAttempts; the last allowed one deletes it

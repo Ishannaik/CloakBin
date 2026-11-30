@@ -304,31 +304,15 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 
 	// 8. Content-Security-Policy (CSP): Control what resources can load
-	// AUDIT (issue #81): `unsafe-eval` is still present. Removing it breaks
-	// SvelteKit's client runtime / HMR in development; production builds may
-	// still rely on it depending on adapters. Do not drop without a full
-	// smoke test of create/view/burn paste + CLI upload flows.
-	// This is the most powerful security header - defines allowed sources
-	// - default-src 'self' = only load resources from your own domain
-	// - script-src 'self' 'unsafe-inline' = scripts from self + inline scripts (needed for Svelte)
-	// - style-src 'self' 'unsafe-inline' = styles from self + inline styles (needed for Tailwind)
-	// - img-src 'self' data: blob: = images from self + data URLs + blob URLs
-	// - font-src 'self' = fonts from self only
-	// - connect-src 'self' = API calls to self only
-	response.headers.set(
-		'Content-Security-Policy',
-		[
-			"default-src 'self'",
-			"script-src 'self' 'unsafe-inline' 'unsafe-eval'", // retained: SvelteKit/Vite client needs eval in dev; see comment above
-			"style-src 'self' 'unsafe-inline'",
-			"img-src 'self' data: blob:",
-			"font-src 'self' data:",
-			"connect-src 'self'",
-			"frame-ancestors 'none'", // Same as X-Frame-Options DENY but CSP version
-			"base-uri 'self'",
-			"form-action 'self'"
-		].join('; ')
-	);
+	// Pages get theirs from SvelteKit (kit.csp in svelte.config.js), which adds the nonce or
+	// hash for its inline bootstrap script, so it must not be replaced here. Responses it sets
+	// none on (API JSON, redirects) load nothing, so they get a policy that allows nothing.
+	if (!response.headers.has('Content-Security-Policy')) {
+		response.headers.set(
+			'Content-Security-Policy',
+			"default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+		);
+	}
 
 	// 9. Cache-Control: Prevent caching of sensitive paste pages
 	// Without this, browser caches decrypted content - someone hitting "back" sees it

@@ -103,7 +103,6 @@ export async function connectDB(): Promise<void> {
 			// autoIndex is off (don't rebuild indexes on every serverless cold start).
 			// Create them explicitly so the TTL (expiresAt) + createdAt indexes still exist.
 			await getModel().createIndexes();
-			console.log('MongoDB connected');
 		})
 		.catch((error) => {
 			connectionPromise = null; // Allow retry on next request
@@ -297,7 +296,7 @@ export class MongoDBAdapter implements AdminAdapter {
 				return { success: true, data: undefined };
 			}
 			return { success: false, error: 'MongoDB not connected' };
-		} catch (error) {
+		} catch {
 			return { success: false, error: 'MongoDB health check failed' };
 		}
 	}

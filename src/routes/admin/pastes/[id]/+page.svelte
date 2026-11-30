@@ -9,8 +9,6 @@
 		Eye,
 		Lock,
 		Flame,
-		Flag,
-		AlertTriangle,
 		Trash2,
 		CheckCircle,
 		XCircle,

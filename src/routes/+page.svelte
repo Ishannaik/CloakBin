@@ -329,7 +329,7 @@
 		// Preserve the dominant line ending; splitting on both forms and
 		// joining with a single one would silently convert CRLF docs to LF.
 		const hasCrlf = content.includes('\r\n');
-		const lines = content.split(/\r?\n/).map((line) => line.replace(/[ 	]+$/g, ''));
+		const lines = content.split(/\r?\n/).map((line) => line.replace(/[ \t]+$/g, ''));
 		while (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
 		content = lines.join(hasCrlf ? '\r\n' : '\n');
 	}

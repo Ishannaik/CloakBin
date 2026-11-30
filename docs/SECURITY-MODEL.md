@@ -192,6 +192,17 @@ Note: not every storage adapter has a finished `burnPaste` implementation (some 
 - Weak user passwords in password mode (PBKDF2 helps but does not fix `password123`).
 - Compromised Web Crypto / browser implementation.
 
+### Content-Security-Policy
+
+The key is in the URL fragment, so any script that runs on a page can read it. Script is what the CSP locks down:
+
+- Pages get their policy from SvelteKit (`kit.csp` in `svelte.config.js`, hash mode). `script-src` is `'self'` plus the sha256 of SvelteKit's own inline bootstrap script. There is no `'unsafe-inline'` and no `'unsafe-eval'`, so injected inline script, `on*=` attributes and `eval` are blocked.
+- Hashes, not nonces: the home page is publicly cacheable, and a cached nonce would be the same for every visitor. Hash mode cannot cover data streamed from load functions, so a load function must not return an unawaited promise.
+- Responses SvelteKit sets no policy on (API JSON, redirects) get `default-src 'none'` from `src/hooks.server.ts`.
+- Tests: `src/security-headers.test.ts`.
+
+**Residual: `style-src 'unsafe-inline'`.** Svelte transitions (`fade`, `slide`) insert `<style>` elements with keyframes generated at runtime, and components render `style=""` attributes. Neither can be covered by a fixed list of hashes: the keyframes are generated per element, and style attributes would need `'unsafe-hashes'` plus a hash for every value. Removing `'unsafe-inline'` from `style-src` produced violations on every page. Injected CSS cannot read the fragment or run script. It could restyle a page, for example to hide or fake UI, so treat any HTML injection as a security bug even though the CSP stops its scripts.
+
 ### Operational recommendations
 
 - Prefer short expiry and burn-after-read for high-sensitivity secrets.
