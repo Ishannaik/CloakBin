@@ -13,6 +13,8 @@ export interface Paste {
 	salt: string | null; // PBKDF2 salt (null if no password)
 	burnAfterRead: boolean; // true if delete after first view
 	language: string; // detected language (e.g., "javascript", "python", "plaintext")
+	// Burn pastes: true when /burn checks an access proof. Never the hash itself.
+	requiresAccessProof?: boolean;
 }
 
 export interface CreatePasteInput {
@@ -22,7 +24,30 @@ export interface CreatePasteInput {
 	salt?: string | null;
 	burnAfterRead?: boolean;
 	language?: string;
+	/**
+	 * SHA-256 (hex) of the burn access proof, derived from the paste key by the client.
+	 * Stored only; never returned. Null for pastes made by clients that predate it.
+	 */
+	authHash?: string | null;
 }
+
+/** Wrong burn proofs a password paste survives; the next wrong one deletes it. */
+export const MAX_BURN_ATTEMPTS = 5;
+
+/**
+ * Outcome of a burn attempt.
+ * - burned: the paste was deleted and is returned
+ * - notFound: no live burn-after-read paste with this id
+ * - proofRequired: the paste needs a proof and none was sent (nothing counted)
+ * - wrongProof: the proof did not match; attemptsLeft is null for link pastes, which never run out
+ * - deletedAfterTooManyAttempts: that wrong proof was the last allowed, so the paste is gone
+ */
+export type BurnResult =
+	| { status: 'burned'; paste: Paste }
+	| { status: 'notFound' }
+	| { status: 'proofRequired' }
+	| { status: 'wrongProof'; attemptsLeft: number | null }
+	| { status: 'deletedAfterTooManyAttempts' };
 
 export type Result<T> = { success: true; data: T } | { success: false; error: string };
 
@@ -36,7 +61,11 @@ export interface DatabaseAdapter {
 	 * This must be atomic: the paste is deleted in the same operation that reads it,
 	 * ensuring it can only be viewed once.
 	 */
-	burnPaste(id: string): Promise<Result<Paste | null>>;
+	/**
+	 * Atomically delete and return a burn-after-read paste.
+	 * accessHash: SHA-256 (hex) of the proof the reader sent, or null if none was sent.
+	 */
+	burnPaste(id: string, accessHash: string | null): Promise<Result<BurnResult>>;
 	cleanupExpired(): Promise<Result<{ deleted: number }>>;
 	healthCheck(): Promise<Result<void>>;
 }

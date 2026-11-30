@@ -34,7 +34,8 @@
 		encrypt,
 		keyToBase64,
 		generateSalt,
-		deriveKeyFromPassword
+		deriveKeyFromPassword,
+		deriveAccessProof
 	} from '$lib/crypto';
 	import { loadFontSize, saveFontSize, clampFontSize } from '$lib/fontSize';
 	// PERF: detectLanguage pulls highlight.js (~60-80KB) — dynamically imported at save time only (see below)
@@ -454,6 +455,9 @@
 
 			// Encrypt content
 			const encrypted = await encrypt(content, key);
+			// SECURITY: a burn paste stores a hash of a key-derived proof, so only a reader
+			// with the key or password can burn it. See deriveAccessProof.
+			const authHash = burnAfterRead ? (await deriveAccessProof(key)).authHash : undefined;
 			// Feed the ciphertext to the encrypt-animation overlay (morphs the editor content)
 			encryptedPreview = encrypted;
 			const morphStart = performance.now();
@@ -467,7 +471,8 @@
 					expiry,
 					salt,
 					burnAfterRead,
-					language
+					language,
+					authHash
 				})
 			});
 

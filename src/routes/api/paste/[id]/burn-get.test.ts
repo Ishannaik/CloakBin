@@ -26,8 +26,10 @@ function getEvent(id: string) {
 	return { params: { id } } as unknown as Parameters<typeof GET>[0];
 }
 
+// No body: the request an older client sends, which is fine for a paste without an authHash
 function burnEvent(id: string) {
-	return { params: { id } } as unknown as Parameters<typeof burn>[0];
+	const request = new Request(`http://localhost/api/paste/${id}/burn`, { method: 'POST' });
+	return { params: { id }, request } as unknown as Parameters<typeof burn>[0];
 }
 
 async function create(body: Record<string, unknown>): Promise<string> {

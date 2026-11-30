@@ -6,7 +6,8 @@
  *   content: string,    // encrypted ciphertext
  *   expiry: "1h" | "24h" | "7d",
  *   salt?: string,      // optional salt for password-protected pastes
- *   burnAfterRead?: boolean  // optional burn after read flag
+ *   burnAfterRead?: boolean, // optional burn after read flag
+ *   authHash?: string   // optional, burn pastes only: SHA-256 hex of the access proof
  * }
  *
  * Response:
@@ -43,7 +44,11 @@ interface CreatePasteRequest {
 	salt?: string;
 	burnAfterRead?: boolean;
 	language?: string;
+	authHash?: string;
 }
+
+/** SHA-256 hex digest of the access proof the reader sends to /burn. */
+const AUTH_HASH_PATTERN = /^[0-9a-f]{64}$/;
 
 export const POST: RequestHandler = async ({ request, locals }) => {
 	try {
@@ -60,7 +65,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			return json({ error: 'Invalid JSON in request body' }, { status: 400 });
 		}
 
-		const { content, expiry, salt, burnAfterRead, language } = body;
+		const { content, expiry, salt, burnAfterRead, language, authHash } = body;
 
 		// Validate content
 		if (typeof content !== 'string') {
@@ -94,6 +99,17 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			return json({ error: 'burnAfterRead must be a boolean' }, { status: 400 });
 		}
 
+		// SECURITY: the hash lets /burn check that the reader holds the key. Only burn pastes
+		// use it, so a hash on a normal paste is a client bug, not something to store.
+		if (authHash !== undefined && authHash !== null) {
+			if (typeof authHash !== 'string' || !AUTH_HASH_PATTERN.test(authHash)) {
+				return json({ error: 'authHash must be 64 lowercase hex characters' }, { status: 400 });
+			}
+			if (burnAfterReadValidation.value !== true) {
+				return json({ error: 'authHash is only allowed with burnAfterRead' }, { status: 400 });
+			}
+		}
+
 		// Allowlist language ids; unknown / malicious values fall back to plaintext
 		const safeLanguage = normalizePasteLanguage(language);
 
@@ -104,7 +120,8 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			hasPassword: !!salt,
 			salt: salt,
 			burnAfterRead: burnAfterReadValidation.value,
-			language: safeLanguage
+			language: safeLanguage,
+			authHash: authHash ?? null
 		});
 
 		if (!result.success) {

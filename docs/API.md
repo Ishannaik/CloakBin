@@ -28,9 +28,16 @@ Creates a new encrypted paste.
 	"expiry": "1h | 24h | 7d",
 	"salt": "string (optional)",
 	"burnAfterRead": "boolean (optional)",
-	"language": "string (optional)"
+	"language": "string (optional)",
+	"authHash": "string (optional, burn-after-read only)"
 }
 ```
+
+`authHash` lets the burn endpoint check that the reader holds the key. It is the
+SHA-256 (64 lowercase hex characters) of the access proof described under
+[`POST /api/paste/[id]/burn`](#post-apipasteidburn). Send it with every
+burn-after-read paste. Without it, anyone who knows the paste ID can burn the
+paste.
 
 ### Response body
 
@@ -53,6 +60,8 @@ Errors are returned as JSON objects with an `error` field:
 | 400  | `{"error": "Content cannot be empty"}`                           |
 | 400  | `{"error": "Expiry must be one of: \"1h\", \"24h\", \"7d\""}`    |
 | 400  | `{"error": "burnAfterRead must be a boolean"}`                   |
+| 400  | `{"error": "authHash must be 64 lowercase hex characters"}`      |
+| 400  | `{"error": "authHash is only allowed with burnAfterRead"}`       |
 | 413  | `{"error": "Content exceeds maximum size of <max bytes> bytes"}` |
 | 429  | `{"error": "Too many requests", "retryAfter": <seconds>}`        |
 | 500  | `{"error": "<error message from result.error>"}`                 |
@@ -136,7 +145,35 @@ multiple views.
 
 ### Request body
 
-There is no request body.
+```json
+{
+	"access": "string (base64url, 32 bytes)"
+}
+```
+
+`access` proves that the reader holds the paste key, without revealing it:
+
+```
+access   = HKDF-SHA256(ikm = raw 32-byte AES key, salt = empty, info = "cloakbin access v1", length = 32)
+authHash = hex(SHA-256(access))
+```
+
+For a password paste, the AES key is the PBKDF2-SHA256 key (600,000 rounds) that
+encrypts the paste. The creator sends `authHash` to `POST /api/paste`. The reader
+derives `access` from the same key and sends it here. A paste created without an
+`authHash` (older clients) burns with an empty body, as before.
+
+Rules for a paste with an `authHash`:
+
+- No `access`: 400, nothing is deleted or counted.
+- Wrong `access` on a link paste: 401 and the paste is kept. There is no limit,
+  because the key is 256 random bits and cannot be guessed.
+- Wrong `access` on a password paste: 401 with `attemptsLeft`. The paste is kept.
+  The 5th wrong password deletes the paste unread (410). The server cannot tell a
+  wrong password from a random value, so 5 random values also delete it.
+
+`GET /api/paste/[id]` returns `"requiresAccessProof": true` for burn pastes that
+have an `authHash`, so a client knows whether a wrong key keeps the paste.
 
 ### Response body
 
@@ -158,13 +195,18 @@ There is no request body.
 
 Errors are returned as JSON objects with an `error` field:
 
-| Code | Error body                                                |
-| ---- | --------------------------------------------------------- |
-| 400  | `{"error": "Invalid paste ID"}`                           |
-| 404  | `{"error": "Paste not found"}`                            |
-| 429  | `{"error": "Too many requests", "retryAfter": <seconds>}` |
-| 500  | `{"error": "<error message from result.error>"}`          |
-| 500  | `{"error": "Internal server error"}`                      |
+| Code | Error body                                                                |
+| ---- | ------------------------------------------------------------------------- |
+| 400  | `{"error": "Invalid paste ID"}`                                           |
+| 400  | `{"error": "access must be base64url of 32 bytes"}`                       |
+| 400  | `{"error": "This paste needs an access proof. ..."}`                      |
+| 401  | `{"error": "Wrong key for this paste", "attemptsLeft": null}`             |
+| 401  | `{"error": "Wrong password", "attemptsLeft": <1-4>}`                      |
+| 404  | `{"error": "Paste not found"}`                                            |
+| 410  | `{"error": "Too many wrong passwords. ...", "reason": "tooManyAttempts"}` |
+| 429  | `{"error": "Too many requests", "retryAfter": <seconds>}`                 |
+| 500  | `{"error": "<error message from result.error>"}`                          |
+| 500  | `{"error": "Internal server error"}`                                      |
 
 ### Rate limits
 
@@ -173,7 +215,9 @@ Errors are returned as JSON objects with an `error` field:
 ### curl example
 
 ```bash
-curl -X POST https://oss.cloakbin.com/api/paste/<id>/burn
+curl -X POST https://oss.cloakbin.com/api/paste/<id>/burn \
+	-H 'Content-Type: application/json' \
+	-d '{"access": "<base64url access proof>"}'
 ```
 
 ## GET `/api/health`

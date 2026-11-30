@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 
 import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
-import { encrypt, decrypt } from '../src/crypto.js';
+import {
+	encrypt,
+	decrypt,
+	deriveAccessProof,
+	keyFromBase64url,
+	passwordKeyBytes
+} from '../src/crypto.js';
 import { detectLanguage } from '../src/lang-detect.js';
 import { resolveExpiry } from '../src/duration.js';
 import { shareUrl, validateHost as _validateHost } from '../src/host.js';
@@ -18,6 +24,17 @@ import {
 	serverLogout,
 	whoami
 } from '../src/auth.js';
+
+// WHY not node:buffer isUtf8: it needs Node 18.14, and the CLI supports all of Node 18
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+function isUtf8(bytes) {
+	try {
+		utf8Decoder.decode(bytes);
+		return true;
+	} catch {
+		return false;
+	}
+}
 
 const VERSION = '0.1.0';
 const DEFAULT_HOST = 'https://cloakbin.com';
@@ -199,13 +216,15 @@ function readStdin() {
 	return new Promise((resolve, reject) => {
 		const chunks = [];
 		process.stdin.on('data', (c) => chunks.push(c));
-		process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+		process.stdin.on('end', () => resolve(Buffer.concat(chunks)));
 		process.stdin.on('error', reject);
 	});
 }
 
 /**
- * @returns {Promise<{ content: string, filename: string|null } | null>}
+ * @returns {Promise<{ content: Buffer, filename: string|null } | null>}
+ * WHY a Buffer: reading as UTF-8 replaced every invalid byte with a 3-byte U+FFFD, so binary
+ * files grew and came back corrupted.
  * filename is set only when input came from a real file argument (not `-` / stdin).
  */
 async function readInput(positionals) {
@@ -216,7 +235,7 @@ async function readInput(positionals) {
 
 	if (fileArg && fileArg !== '-') {
 		try {
-			const content = readFileSync(fileArg, 'utf8');
+			const content = readFileSync(fileArg);
 			return { content, filename: fileArg };
 		} catch (err) {
 			fail(`cannot read file: ${fileArg} (${err.message})`);
@@ -259,7 +278,12 @@ async function createPaste(plaintext, flags) {
 		expiry: flags.expiry
 	};
 	if (enc.saltBase64) body.salt = enc.saltBase64;
-	if (flags.burn) body.burnAfterRead = true;
+	if (flags.burn) {
+		body.burnAfterRead = true;
+		// The server stores a hash of a proof derived from the key, so only a reader with the
+		// key or password can burn the paste. Knowing the paste ID is not enough.
+		body.authHash = (await deriveAccessProof(await pasteKeyBytes(enc, flags.password))).authHash;
+	}
 	if (flags.lang) body.language = flags.lang;
 
 	const login = accountHeader(flags.host, flags);
@@ -319,19 +343,53 @@ function parsePasteRef(ref, defaultHost) {
 	}
 }
 
-async function burnPaste(host, id, flags) {
+/** Raw key bytes of a paste: the URL key, or the password's key at the current rounds. */
+async function pasteKeyBytes({ keyBase64url, saltBase64 }, password) {
+	if (password) return passwordKeyBytes(password, saltBase64);
+	return keyFromBase64url(keyBase64url);
+}
+
+async function burnPaste(host, id, access, flags) {
 	const login = accountHeader(host, flags);
 	let res;
 	try {
 		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}/burn`, {
 			method: 'POST',
-			headers: { 'User-Agent': UA, ...login },
-			redirect: redirectFor(login)
+			headers: { 'Content-Type': 'application/json', 'User-Agent': UA, ...login },
+			redirect: redirectFor(login),
+			body: JSON.stringify({ access })
 		});
 	} catch (err) {
 		fail(`network error: ${err.message}`);
 	}
-	if (res.status === 404 || res.status === 410) {
+	if (res.status === 401) {
+		let left = null;
+		try {
+			left = (await res.json()).attemptsLeft;
+		} catch {
+			/* ignore */
+		}
+		if (typeof left === 'number') {
+			fail(
+				`wrong password; the paste was kept. ${left} ${left === 1 ? 'try' : 'tries'} left before it is deleted`
+			);
+		}
+		fail('wrong key for this paste; the paste was kept. Check the link');
+	}
+	if (res.status === 410) {
+		let reason = null;
+		try {
+			reason = (await res.json()).reason;
+		} catch {
+			/* ignore */
+		}
+		// WHY the reason check: some servers also answer 410 for a paste that was already read
+		if (reason === 'tooManyAttempts') {
+			fail('too many wrong passwords; the paste was deleted unread');
+		}
+		fail('paste was already read and deleted');
+	}
+	if (res.status === 404) {
 		fail('paste was already read and deleted');
 	}
 	if (res.status !== 200) fail(`HTTP ${res.status}`);
@@ -403,7 +461,12 @@ async function getPaste(ref, flags) {
 		if (!flags.burn) {
 			fail('this paste is burn-after-read; reading it deletes it. Re-run with --burn to read it.');
 		}
-		data = await burnPaste(host, id, flags);
+		const keyBytes = await pasteKeyBytes(
+			{ keyBase64url, saltBase64: data.salt },
+			hasPassword ? flags.password : null
+		);
+		const { access } = await deriveAccessProof(keyBytes);
+		data = await burnPaste(host, id, access, flags);
 	}
 
 	let plaintext;
@@ -411,10 +474,11 @@ async function getPaste(ref, flags) {
 		if (hasPassword) {
 			plaintext = await decrypt(data.content, {
 				password: flags.password,
-				saltBase64: data.salt
+				saltBase64: data.salt,
+				raw: true
 			});
 		} else {
-			plaintext = await decrypt(data.content, { keyBase64url });
+			plaintext = await decrypt(data.content, { keyBase64url, raw: true });
 		}
 	} catch (err) {
 		fail(err.message);
@@ -560,8 +624,13 @@ async function main() {
 		process.stderr.write(usage());
 		process.exit(1);
 	}
-	if (input.content === '') {
+	if (input.content.length === 0) {
 		fail('no input');
+	}
+	if (!isUtf8(input.content)) {
+		process.stderr.write(
+			'Note: binary input. `cloakbin get --save <file>` restores it byte for byte; the web page shows it as text.\n'
+		);
 	}
 
 	// auto-detect language from real file when --lang not given
