@@ -3,7 +3,7 @@
  * Relational database with strong consistency
  */
 
-import type { DatabaseAdapter, CreatePasteInput, Paste, Result } from '../types';
+import type { BurnResult, DatabaseAdapter, CreatePasteInput, Paste, Result } from '../types';
 
 // TODO: Add drizzle-orm and postgres driver: pnpm add drizzle-orm postgres
 // TODO: Use DATABASE_URL from environment variables
@@ -51,8 +51,11 @@ export class PostgresAdapter implements DatabaseAdapter {
 		throw new Error('TODO: Implement deletePaste');
 	}
 
-	async burnPaste(id: string): Promise<Result<Paste | null>> {
-		// TODO: Implement
+	async burnPaste(id: string, accessHash: string | null): Promise<Result<BurnResult>> {
+		// TODO: Implement. Same rules as the MongoDB adapter (see BurnResult in ../types):
+		// - a paste with authHash burns only when accessHash matches and failedAttempts < MAX_BURN_ATTEMPTS
+		// - a wrong proof on a password paste increments failedAttempts; the last allowed one deletes it
+		// - a paste without authHash burns with or without a proof (legacy)
 		// - DELETE FROM pastes WHERE id = ? AND burn_after_read = TRUE AND expires_at > NOW()
 		//   RETURNING *
 		// - Return the deleted row as Paste, or null if not found

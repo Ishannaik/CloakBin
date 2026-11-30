@@ -107,7 +107,7 @@ The server stores salt **next to** ciphertext so recipients can re-derive the ke
 
 ## 5. What the server stores — and what it never sees
 
-On `POST /api/paste`, the API accepts encrypted `content` plus metadata (`expiry`, optional `salt`, `burnAfterRead`, `language`). It does **not** receive:
+On `POST /api/paste`, the API accepts encrypted `content` plus metadata (`expiry`, optional `salt`, `burnAfterRead`, `language`, and for burn pastes `authHash`). It does **not** receive:
 
 - plaintext paste body
 - AES key material
@@ -122,6 +122,8 @@ Typical stored fields (adapters may name columns differently):
 | `expiresAt`            | TTL                                                   |
 | `hasPassword` / `salt` | Password mode metadata (salt is not secret by itself) |
 | `burnAfterRead`        | One-shot burn flag                                    |
+| `authHash`             | Burn pastes: SHA-256 of the key-derived access proof  |
+| `failedAttempts`       | Burn password pastes: wrong passwords so far          |
 | `language`             | Highlighting id (metadata only; not secret)           |
 
 The server can observe metadata (size, timing, IP at the HTTP layer, language tag). Zero-knowledge here means **content confidentiality**, not anonymity or traffic analysis resistance.
@@ -134,7 +136,23 @@ Burn is **not** performed on a plain `GET` of the paste. Adapters document that 
 
 After the user confirms, the client calls the burn endpoint, which uses `db.burnPaste(id)`. The burn endpoint is the only way to read a burn-after-read paste. The raw view (`/r/[id]`) doesn't burn: it links to the full view instead.
 
-For a password-protected burn paste, the password can only be checked after the burn. The page keeps the returned ciphertext in memory, so a wrong password can be retried in the same tab. Closing or reloading the tab loses the paste.
+### Access proof
+
+A burn paste made by a current client stores `authHash`, so the burn endpoint can check that the reader holds the key before it deletes anything. Without this, anyone who learned the paste ID (from logs, a shared screen, or a link with the `#key` cut off) could destroy the paste.
+
+```
+access   = HKDF-SHA256(raw AES key, salt = empty, info = "cloakbin access v1", 32 bytes)
+authHash = SHA-256(access)
+```
+
+- The creator sends `authHash` at create time. The reader sends `access` to `/burn`. The server compares `SHA-256(access)` with the stored hash inside the same atomic delete.
+- HKDF is one-way, so `access` reveals nothing about the key. The server sees `access` only at burn time, when it deletes the paste anyway.
+- For password pastes the AES key comes from PBKDF2 (600,000 rounds). `authHash` gives an attacker with database access no shortcut: testing a password against it costs the same PBKDF2 work as testing it against the ciphertext and salt, which that attacker already has.
+- A wrong proof keeps the paste. On a link paste there is no limit: the key is 256 random bits. On a password paste each wrong proof counts, and the 5th deletes the paste unread, so the server cannot be used to guess passwords online.
+- A missing proof is refused and not counted.
+- **Limit:** for a password paste, the server cannot tell a guess from garbage, so someone with only the ID can send 5 random proofs and get the paste deleted unread. The trade is deliberate: without the limit, the burn endpoint would let anyone guess the password online. Link pastes have no limit and cannot be destroyed with the ID alone.
+- `GET /api/paste/[id]` returns `requiresAccessProof` for burn pastes (a boolean, never the hash), so the page can tell the reader whether a wrong key or password keeps the paste.
+- Pastes made without `authHash` (older clients) burn as before. For those, the password can only be checked after the burn: the page keeps the returned ciphertext in memory, so a wrong password can be retried in the same tab, and closing the tab loses the paste.
 
 MongoDB implementation (production path):
 
@@ -142,11 +160,15 @@ MongoDB implementation (production path):
 Model.findOneAndDelete({
 	_id: id,
 	burnAfterRead: true,
-	expiresAt: { $gt: new Date() }
+	expiresAt: { $gt: new Date() },
+	$or: [
+		{ authHash: accessHash, failedAttempts: { $not: { $gte: MAX_BURN_ATTEMPTS } } },
+		{ authHash: null }
+	]
 });
 ```
 
-That is a single atomic find-and-delete conditioned on the burn flag and non-expiry. Concurrent burners race on one document; at most one succeeds with the ciphertext payload.
+That is a single atomic find-and-delete conditioned on the burn flag, non-expiry and the proof. Concurrent burners race on one document; at most one succeeds with the ciphertext payload. A wrong proof is counted with an atomic `$inc` conditioned on the same limit, so parallel wrong guesses cannot get more than 5 tries.
 
 Note: not every storage adapter has a finished `burnPaste` implementation (some still throw `TODO`). Self-hosters should confirm the adapter they deploy implements atomic burn as above.
 

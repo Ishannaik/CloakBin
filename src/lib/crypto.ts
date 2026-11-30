@@ -267,19 +267,66 @@ export async function deriveKeyFromPassword(
  * @param ciphertext - Base64-encoded paste content
  * @param password - User's password
  * @param saltBase64 - Base64-encoded salt stored with the paste
+ * @param currentKey - The password's key at the current rounds, if already derived
  * @returns Decrypted plaintext string
  */
 export async function decryptPasswordPaste(
 	ciphertext: string,
 	password: string,
-	saltBase64: string
+	saltBase64: string,
+	currentKey?: CryptoKey
 ): Promise<string> {
 	try {
-		return await decrypt(ciphertext, await deriveKeyFromPassword(password, saltBase64));
+		const key = currentKey ?? (await deriveKeyFromPassword(password, saltBase64));
+		return await decrypt(ciphertext, key);
 	} catch (error) {
 		// Only an AES-GCM authentication failure means "maybe the old rounds"; anything else is a real error
 		if (!(error instanceof DOMException && error.name === 'OperationError')) throw error;
 		const legacyKey = await deriveKeyFromPassword(password, saltBase64, LEGACY_PBKDF2_ITERATIONS);
 		return decrypt(ciphertext, legacyKey);
 	}
+}
+
+/** HKDF label for the burn access proof. Changing it breaks every existing burn paste. */
+const ACCESS_PROOF_INFO = 'cloakbin access v1';
+
+export interface AccessProof {
+	/** Sent to POST /api/paste/[id]/burn as { access }. base64url, 32 bytes. */
+	access: string;
+	/** Stored at create time. SHA-256 of the access bytes, lowercase hex. */
+	authHash: string;
+}
+
+/**
+ * Derive the burn access proof from a paste key.
+ *
+ * SECURITY: the proof shows the server that the reader holds the key, so a person who knows
+ * only the paste ID cannot burn it. HKDF is one-way: the server, which sees the proof at
+ * burn time, learns nothing about the key. The server stores only the proof's hash.
+ *
+ * Works for random keys and password-derived keys. Pass the same key that encrypts the paste.
+ */
+export async function deriveAccessProof(key: CryptoKey): Promise<AccessProof> {
+	const raw = await crypto.subtle.exportKey('raw', key);
+	const ikm = await crypto.subtle.importKey('raw', raw, 'HKDF', false, ['deriveBits']);
+	const access = new Uint8Array(
+		await crypto.subtle.deriveBits(
+			{
+				name: 'HKDF',
+				hash: 'SHA-256',
+				salt: new Uint8Array(0),
+				info: new TextEncoder().encode(ACCESS_PROOF_INFO)
+			},
+			ikm,
+			256
+		)
+	);
+	const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', access));
+	return {
+		access: btoa(String.fromCharCode(...access))
+			.replace(/\+/g, '-')
+			.replace(/\//g, '_')
+			.replace(/=/g, ''),
+		authHash: Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('')
+	};
 }

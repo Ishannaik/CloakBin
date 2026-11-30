@@ -3,7 +3,7 @@
  * Edge-friendly SQLite (great for Vercel/Cloudflare)
  */
 
-import type { DatabaseAdapter, CreatePasteInput, Paste, Result } from '../types';
+import type { BurnResult, DatabaseAdapter, CreatePasteInput, Paste, Result } from '../types';
 
 // TODO: Add libsql client: pnpm add @libsql/client
 // TODO: Use TURSO_DATABASE_URL and TURSO_AUTH_TOKEN from environment
@@ -51,8 +51,11 @@ export class TursoAdapter implements DatabaseAdapter {
 		throw new Error('TODO: Implement deletePaste');
 	}
 
-	async burnPaste(id: string): Promise<Result<Paste | null>> {
-		// TODO: Implement
+	async burnPaste(id: string, accessHash: string | null): Promise<Result<BurnResult>> {
+		// TODO: Implement. Same rules as the MongoDB adapter (see BurnResult in ../types):
+		// - a paste with authHash burns only when accessHash matches and failedAttempts < MAX_BURN_ATTEMPTS
+		// - a wrong proof on a password paste increments failedAttempts; the last allowed one deletes it
+		// - a paste without authHash burns with or without a proof (legacy)
 		// - SELECT * FROM pastes WHERE id = ? AND burn_after_read = 1 AND expires_at > datetime('now')
 		// - If found, DELETE FROM pastes WHERE id = ?
 		// - Convert INTEGER booleans to JS booleans
