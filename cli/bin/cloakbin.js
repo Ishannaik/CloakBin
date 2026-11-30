@@ -8,6 +8,17 @@ import { shareUrl, validateHost as _validateHost } from '../src/host.js';
 import { parsePasteRef as parsePasteRefRaw } from '../src/paste-ref.js';
 import { statusLine } from '../src/status.js';
 
+// WHY not node:buffer isUtf8: it needs Node 18.14, and the CLI supports all of Node 18
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
+function isUtf8(bytes) {
+	try {
+		utf8Decoder.decode(bytes);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 const VERSION = '0.1.0';
 const DEFAULT_HOST = 'https://cloakbin.com';
 const LANG_RE = /^[a-zA-Z0-9_-]{1,30}$/;
@@ -175,13 +186,15 @@ function readStdin() {
 	return new Promise((resolve, reject) => {
 		const chunks = [];
 		process.stdin.on('data', (c) => chunks.push(c));
-		process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+		process.stdin.on('end', () => resolve(Buffer.concat(chunks)));
 		process.stdin.on('error', reject);
 	});
 }
 
 /**
- * @returns {Promise<{ content: string, filename: string|null } | null>}
+ * @returns {Promise<{ content: Buffer, filename: string|null } | null>}
+ * WHY a Buffer: reading as UTF-8 replaced every invalid byte with a 3-byte U+FFFD, so binary
+ * files grew and came back corrupted.
  * filename is set only when input came from a real file argument (not `-` / stdin).
  */
 async function readInput(positionals) {
@@ -192,7 +205,7 @@ async function readInput(positionals) {
 
 	if (fileArg && fileArg !== '-') {
 		try {
-			const content = readFileSync(fileArg, 'utf8');
+			const content = readFileSync(fileArg);
 			return { content, filename: fileArg };
 		} catch (err) {
 			fail(`cannot read file: ${fileArg} (${err.message})`);
@@ -370,10 +383,11 @@ async function getPaste(ref, flags) {
 		if (hasPassword) {
 			plaintext = await decrypt(data.content, {
 				password: flags.password,
-				saltBase64: data.salt
+				saltBase64: data.salt,
+				raw: true
 			});
 		} else {
-			plaintext = await decrypt(data.content, { keyBase64url });
+			plaintext = await decrypt(data.content, { keyBase64url, raw: true });
 		}
 	} catch (err) {
 		fail(err.message);
@@ -430,8 +444,13 @@ async function main() {
 		process.stderr.write(usage());
 		process.exit(1);
 	}
-	if (input.content === '') {
+	if (input.content.length === 0) {
 		fail('no input');
+	}
+	if (!isUtf8(input.content)) {
+		process.stderr.write(
+			'Note: binary input. `cloakbin get --save <file>` restores it byte for byte; the web page shows it as text.\n'
+		);
 	}
 
 	// auto-detect language from real file when --lang not given

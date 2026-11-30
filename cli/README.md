@@ -48,7 +48,13 @@ cloakbin main.rs --lang rust
 cloakbin get 'https://cloakbin.com/abc123#<key>'
 cloakbin get abc123 --host https://cloakbin.com   # needs #key in full URL form
 cloakbin get 'https://cloakbin.com/abc123' --password 's3cret'
+
+# binary files: the bytes come back exactly with --save (or on stdout)
+cloakbin photo.png
+cloakbin get '<link>' --save recovered-photo.png
 ```
+
+Files are sent as raw bytes, so binary files round-trip unchanged through the CLI. The web page shows a paste as text, so open binary pastes with `cloakbin get`.
 
 Only the final URL (or decrypted plaintext for `get`) goes to stdout, so `url=$(cloakbin file.txt)` captures just the URL. Status lines and errors go to stderr; status lines lose their emoji prefix when `NO_COLOR` is set or stderr is not a terminal. The exit code is 0 on success and 1 on any error.
 
