@@ -5,88 +5,39 @@ onlyBuiltDependencies:
 # Installs from the lockfile are unaffected; this only bites when adding or updating deps.
 minimumReleaseAge: 10080
 
-# `pnpm audit` (run by ./check and CI) must fail on NEW advisories only. These were all reported
-# against the lockfile on 2026-11-30, when the check was introduced. Ignore by GHSA id, never by
-# severity, so any advisory not listed here still fails the build. When an upgrade fixes one,
-# delete its line: pnpm does not warn about ignores that no longer match anything.
+# `pnpm audit` (run by ./check and CI) must fail on NEW advisories only. These are the advisories
+# still reported after the lockfile refresh of 2026-11-30 that no version within package.json's
+# ranges fixes. Ignore by GHSA id, never by severity, so any advisory not listed here still fails.
+# pnpm does not warn about ignores that no longer match, so delete a line once its fix lands.
 auditConfig:
   ignoreGhsas:
-    # @sveltejs/kit 2.49.1 (runtime). Most are fixed in later 2.x releases; GHSA-pfhg-q3qv-9q6r,
-    # GHSA-27mw-82g8-phjj, GHSA-3r8g-jcqq-3p5j and cookie (pinned by kit 2) need kit 3.
-    # Remove each line when the kit upgrade that fixes it lands (the kit 3 upgrade clears all).
-    - GHSA-pxg6-pf52-xh8x # cookie, low: https://github.com/advisories/GHSA-pxg6-pf52-xh8x
-    - GHSA-j2f3-wq62-6q46 # @sveltejs/kit, high: https://github.com/advisories/GHSA-j2f3-wq62-6q46
-    - GHSA-j62c-4x62-9r35 # @sveltejs/kit, high: https://github.com/advisories/GHSA-j62c-4x62-9r35
-    - GHSA-88qp-p4qg-rqm6 # @sveltejs/kit, moderate: https://github.com/advisories/GHSA-88qp-p4qg-rqm6
-    - GHSA-vrhm-gvg7-fpcf # @sveltejs/kit, moderate: https://github.com/advisories/GHSA-vrhm-gvg7-fpcf
-    - GHSA-fpg4-jhqr-589c # @sveltejs/kit, low: https://github.com/advisories/GHSA-fpg4-jhqr-589c
-    - GHSA-3f6h-2hrp-w5wx # @sveltejs/kit, moderate: https://github.com/advisories/GHSA-3f6h-2hrp-w5wx
-    - GHSA-2crg-3p73-43xp # @sveltejs/kit, high: https://github.com/advisories/GHSA-2crg-3p73-43xp
-    - GHSA-hgv7-v322-mmgr # @sveltejs/kit, moderate: https://github.com/advisories/GHSA-hgv7-v322-mmgr
-    - GHSA-866w-xmhq-wj7x # @sveltejs/kit, moderate: https://github.com/advisories/GHSA-866w-xmhq-wj7x
-    - GHSA-wqjv-9729-c5q2 # @sveltejs/kit, moderate: https://github.com/advisories/GHSA-wqjv-9729-c5q2
-    - GHSA-29g2-3rmr-qm68 # @sveltejs/kit, moderate: https://github.com/advisories/GHSA-29g2-3rmr-qm68
-    - GHSA-pfhg-q3qv-9q6r # @sveltejs/kit, low: https://github.com/advisories/GHSA-pfhg-q3qv-9q6r
-    - GHSA-27mw-82g8-phjj # @sveltejs/kit, low: https://github.com/advisories/GHSA-27mw-82g8-phjj
-    - GHSA-mw6w-2fmv-pvw3 # @sveltejs/kit, moderate: https://github.com/advisories/GHSA-mw6w-2fmv-pvw3
-    - GHSA-3r8g-jcqq-3p5j # @sveltejs/kit, high: https://github.com/advisories/GHSA-3r8g-jcqq-3p5j
-    - GHSA-rqp5-r3wg-vg35 # @sveltejs/kit, moderate: https://github.com/advisories/GHSA-rqp5-r3wg-vg35
-    # picomatch 4.0.3 via @sveltejs/adapter-node > @rollup/plugin-commonjs (build time).
-    # Remove when an adapter-node upgrade pulls picomatch >= 4.0.4.
-    - GHSA-3v7f-55p6-f55p # picomatch, moderate: https://github.com/advisories/GHSA-3v7f-55p6-f55p
-    - GHSA-c2c7-rcm5-vvqj # picomatch, high: https://github.com/advisories/GHSA-c2c7-rcm5-vvqj
-    # sharp 0.34.5 via @sveltejs/enhanced-img (build time image processing).
-    # Remove when an enhanced-img upgrade pulls sharp >= 0.35.5.
-    - GHSA-f88m-g3jw-g9cj # sharp, high: https://github.com/advisories/GHSA-f88m-g3jw-g9cj
-    - GHSA-rgj7-g3m4-5g8c # sharp, high: https://github.com/advisories/GHSA-rgj7-g3m4-5g8c
-    - GHSA-wq5f-xc86-pv6w # sharp, high: https://github.com/advisories/GHSA-wq5f-xc86-pv6w
-    # vite 7.2.6 and its rollup (dev server and build). Remove when vite is upgraded to >= 7.3.7.
-    - GHSA-mw96-cpmx-2vgc # rollup, high: https://github.com/advisories/GHSA-mw96-cpmx-2vgc
-    - GHSA-4w7w-66w2-5vf9 # vite, moderate: https://github.com/advisories/GHSA-4w7w-66w2-5vf9
-    - GHSA-v2wj-q39q-566r # vite, high: https://github.com/advisories/GHSA-v2wj-q39q-566r
-    - GHSA-p9ff-h696-f583 # vite, high: https://github.com/advisories/GHSA-p9ff-h696-f583
-    - GHSA-v6wh-96g9-6wx3 # vite, moderate: https://github.com/advisories/GHSA-v6wh-96g9-6wx3
-    - GHSA-698v-4r3x-3vcv # vite, moderate: https://github.com/advisories/GHSA-698v-4r3x-3vcv
-    - GHSA-r825-w8mm-5pxw # vite, moderate: https://github.com/advisories/GHSA-r825-w8mm-5pxw
-    - GHSA-587h-7wmj-h5pm # vite, high: https://github.com/advisories/GHSA-587h-7wmj-h5pm
-    - GHSA-9jrq-w75r-8gcw # vite, low: https://github.com/advisories/GHSA-9jrq-w75r-8gcw
-    - GHSA-rq7h-c2jc-7f22 # vite, moderate: https://github.com/advisories/GHSA-rq7h-c2jc-7f22
-    - GHSA-fx2h-pf6j-xcff # vite, moderate: https://github.com/advisories/GHSA-fx2h-pf6j-xcff
-    # vitest 4.1.10 (tests only). Remove when vitest is upgraded to >= 4.1.12.
-    - GHSA-82fw-gwwq-j7x9 # vitest, @vitest/mocker, moderate: https://github.com/advisories/GHSA-82fw-gwwq-j7x9
-    - GHSA-qxg6-89mg-rqv8 # @vitest/mocker, moderate: https://github.com/advisories/GHSA-qxg6-89mg-rqv8
-    # source-map-js 1.2.1 via @tailwindcss/vite (build time).
-    # Remove when a tailwind upgrade pulls source-map-js >= 1.2.2.
-    - GHSA-68fv-2mgg-jv7q # source-map-js, high: https://github.com/advisories/GHSA-68fv-2mgg-jv7q
-    # Transitive deps of eslint, typescript-eslint, eslint-plugin-svelte, svelte-eslint-parser and
-    # type-coverage (dev tooling only, never shipped). Remove when those tools are upgraded or the
-    # lockfile is refreshed so `pnpm audit` stops reporting them.
-    - GHSA-3ppc-4f35-3m26 # minimatch, high: https://github.com/advisories/GHSA-3ppc-4f35-3m26
-    - GHSA-7r86-cg39-jmmj # minimatch, high: https://github.com/advisories/GHSA-7r86-cg39-jmmj
-    - GHSA-23c5-xmqv-rm74 # minimatch, high: https://github.com/advisories/GHSA-23c5-xmqv-rm74
-    - GHSA-2g4f-4pwh-qvx6 # ajv, moderate: https://github.com/advisories/GHSA-2g4f-4pwh-qvx6
-    - GHSA-25h7-pfq9-p65f # flatted, high: https://github.com/advisories/GHSA-25h7-pfq9-p65f
-    - GHSA-f886-m6hf-6m8v # brace-expansion, moderate: https://github.com/advisories/GHSA-f886-m6hf-6m8v
-    - GHSA-48c2-rrv3-qjmp # yaml, moderate: https://github.com/advisories/GHSA-48c2-rrv3-qjmp
-    - GHSA-qx2v-qp2m-jg93 # postcss, moderate: https://github.com/advisories/GHSA-qx2v-qp2m-jg93
-    - GHSA-h67p-54hq-rp68 # js-yaml, moderate: https://github.com/advisories/GHSA-h67p-54hq-rp68
-    - GHSA-3jxr-9vmj-r5cp # brace-expansion, high: https://github.com/advisories/GHSA-3jxr-9vmj-r5cp
-    - GHSA-52cp-r559-cp3m # js-yaml, high: https://github.com/advisories/GHSA-52cp-r559-cp3m
-    - GHSA-6g55-p6wh-862q # postcss, high: https://github.com/advisories/GHSA-6g55-p6wh-862q
-    - GHSA-mh99-v99m-4gvg # brace-expansion, high: https://github.com/advisories/GHSA-mh99-v99m-4gvg
-    - GHSA-fxqj-rqcc-2cmp # postcss, moderate: https://github.com/advisories/GHSA-fxqj-rqcc-2cmp
-    - GHSA-rgw5-rvv9-x895 # brace-expansion, high: https://github.com/advisories/GHSA-rgw5-rvv9-x895
-    - GHSA-5p4m-2wfm-xmqj # js-yaml, high: https://github.com/advisories/GHSA-5p4m-2wfm-xmqj
-    - GHSA-28wg-ghj8-5hjv # nanoid, high: https://github.com/advisories/GHSA-28wg-ghj8-5hjv
-    - GHSA-2v37-7h3g-55p8 # nanoid, high: https://github.com/advisories/GHSA-2v37-7h3g-55p8
-    - GHSA-r28c-9q8g-f849 # postcss, high: https://github.com/advisories/GHSA-r28c-9q8g-f849
-    - GHSA-w9m9-85wc-3x92 # postcss-selector-parser, low: https://github.com/advisories/GHSA-w9m9-85wc-3x92
-    - GHSA-xwg4-73v4-xw9w # nanoid, high: https://github.com/advisories/GHSA-xwg4-73v4-xw9w
-    - GHSA-p498-v437-472g # @humanfs/node, moderate: https://github.com/advisories/GHSA-p498-v437-472g
-    - GHSA-2883-xcg3-v3hh # js-yaml, high: https://github.com/advisories/GHSA-2883-xcg3-v3hh
-    - GHSA-q2hr-2g5m-vwhr # brace-expansion, moderate: https://github.com/advisories/GHSA-q2hr-2g5m-vwhr
-    - GHSA-qhr7-859c-m2p7 # brace-expansion, high: https://github.com/advisories/GHSA-qhr7-859c-m2p7
-    - GHSA-6j4f-fj2g-mc7p # brace-expansion, high: https://github.com/advisories/GHSA-6j4f-fj2g-mc7p
-    - GHSA-rf6f-7fwh-wjgh # flatted, high: https://github.com/advisories/GHSA-rf6f-7fwh-wjgh
-    - GHSA-rj75-hqrm-r3gf # postcss-selector-parser, moderate: https://github.com/advisories/GHSA-rj75-hqrm-r3gf
-    - GHSA-g3hv-75wg-m249 # minimatch, moderate: https://github.com/advisories/GHSA-g3hv-75wg-m249
+    # @sveltejs/kit 2.70.4, the newest 2.x. Remove each when the kit 3 upgrade lands.
+    # https://github.com/advisories/GHSA-27mw-82g8-phjj: XSS via cache-control in prerendered pages;
+    # nothing is prerendered here. Fixed in kit 3.0.0.
+    - GHSA-27mw-82g8-phjj
+    # https://github.com/advisories/GHSA-pfhg-q3qv-9q6r: open redirect from use:enhance forms on
+    # routes that accept paths starting with //; there are no catch-all routes. Fixed in kit 3.0.0.
+    - GHSA-pfhg-q3qv-9q6r
+    # https://github.com/advisories/GHSA-3r8g-jcqq-3p5j: DoS in remote function forms; remote
+    # functions are not enabled or used. Fixed in kit 3.1.1.
+    - GHSA-3r8g-jcqq-3p5j
+    # https://github.com/advisories/GHSA-6cf5-gc4q-fm3x: private query.batch remote functions can
+    # collide; remote functions are not enabled or used. Fixed in kit 3.1.1.
+    - GHSA-6cf5-gc4q-fm3x
+    # cookie 0.6.0, pinned by kit 2 (^0.6). Remove when the kit 3 upgrade lands.
+    # https://github.com/advisories/GHSA-pxg6-pf52-xh8x: out-of-range characters in cookie name,
+    # path or domain; the app only sets fixed names and paths. Fixed in cookie 0.7.0.
+    - GHSA-pxg6-pf52-xh8x
+    # sharp 0.34.5 via @sveltejs/enhanced-img 0.9.x, used at build time only and no source file uses
+    # <enhanced:img>, so it processes no images. A fixed sharp needs enhanced-img 1.x (vite 8).
+    # Remove when the enhanced-img 1.x upgrade lands.
+    # https://github.com/advisories/GHSA-f88m-g3jw-g9cj: libvips CVEs. Fixed in sharp 0.35.0.
+    - GHSA-f88m-g3jw-g9cj
+    # https://github.com/advisories/GHSA-rgj7-g3m4-5g8c: libheif CVEs. Fixed in sharp 0.35.4.
+    - GHSA-rgj7-g3m4-5g8c
+    # https://github.com/advisories/GHSA-wq5f-xc86-pv6w: librsvg CVE. Fixed in sharp 0.35.5.
+    - GHSA-wq5f-xc86-pv6w
+    # minimatch 10.2.6 via type-coverage > type-coverage-core, dev tooling that only sees this
+    # repo's own globs. Remove when a type-coverage update pulls minimatch 11.
+    # https://github.com/advisories/GHSA-g3hv-75wg-m249: DoS via glob pattern amplification.
+    - GHSA-g3hv-75wg-m249
