@@ -104,8 +104,11 @@ export async function encrypt(plaintext, { password } = {}) {
 		key = await importAesKey(keyBytes);
 	}
 
-	// plaintext -> UTF-8 -> gzip level 6 -> AES-GCM
-	const plainBytes = new TextEncoder().encode(plaintext);
+	// plaintext -> UTF-8 (or raw bytes as given) -> gzip level 6 -> AES-GCM
+	// WHY bytes are accepted: a text string turned into UTF-8 gives the same bytes the CLI now
+	// reads from a file, so text pastes are unchanged and binary files survive byte-exact.
+	const plainBytes =
+		typeof plaintext === 'string' ? new TextEncoder().encode(plaintext) : plaintext;
 	const compressed = gzipSync(plainBytes, { level: 6 });
 	const ciphertext = new Uint8Array(
 		await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, compressed)
@@ -190,7 +193,8 @@ export async function decrypt(contentBase64, opts = {}) {
 		plainBytes = gunzipSync(plainBytes);
 	}
 
-	return new TextDecoder().decode(plainBytes);
+	// opts.raw: return the bytes, so `get` can write a binary paste back exactly.
+	return opts.raw ? plainBytes : new TextDecoder().decode(plainBytes);
 }
 
 // HKDF label for the burn access proof. Must match src/lib/crypto.ts.
