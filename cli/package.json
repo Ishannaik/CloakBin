@@ -15,7 +15,7 @@
 		"node": ">=18"
 	},
 	"scripts": {
-		"test": "node test/roundtrip.test.js && node test/units.test.js && node test/burn-safety.test.js && node test/rounds.test.js && node test/binary.test.js && node test/access-proof.test.js"
+		"test": "node test/roundtrip.test.js && node test/units.test.js && node test/burn-safety.test.js && node test/rounds.test.js && node test/binary.test.js && node test/access-proof.test.js && node test/auth.test.js"
 	},
 	"dependencies": {
 		"fflate": "^0.8.2"

@@ -13,6 +13,17 @@ import { resolveExpiry } from '../src/duration.js';
 import { shareUrl, validateHost as _validateHost } from '../src/host.js';
 import { parsePasteRef as parsePasteRefRaw } from '../src/paste-ref.js';
 import { statusLine } from '../src/status.js';
+import {
+	authHeader,
+	deviceLogin,
+	formatSize,
+	loadToken,
+	openBrowser,
+	removeToken,
+	saveToken,
+	serverLogout,
+	whoami
+} from '../src/auth.js';
 
 // WHY not node:buffer isUtf8: it needs Node 18.14, and the CLI supports all of Node 18
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
@@ -37,6 +48,9 @@ Usage:
   cloakbin [file] [flags]          Encrypt and upload (file, -, or stdin)
   cloakbin get <url-or-id> [flags] Fetch and decrypt a paste
   cat file | cloakbin [flags]      Encrypt from pipe
+  cloakbin login                   Sign in, so your pastes use your account's limits
+  cloakbin whoami                  Show the signed-in account and its paste size limit
+  cloakbin logout                  Sign out on this machine and on the server
 
 Flags:
   -e, --expiry <bucket|duration>   Expiry: 1h|24h|7d|30d|1y or e.g. 2h30m, 3d (default: 7d)
@@ -47,6 +61,8 @@ Flags:
       --host <url>                 API host (default: https://cloakbin.com)
       --save <file>                Write decrypted output to a file instead of stdout
       --force                      Overwrite an existing file when used with --save
+      --anon                       Do not use your login for this command
+      --no-browser                 login: print the link instead of opening a browser
   -h, --help                       Show help
   -v, --version                    Show version
 `;
@@ -72,6 +88,8 @@ function parseArgs(argv) {
 		host: DEFAULT_HOST,
 		save: null,
 		force: false,
+		anon: false,
+		noBrowser: false,
 		help: false,
 		version: false
 	};
@@ -140,6 +158,12 @@ function parseArgs(argv) {
 					break;
 				case 'force':
 					flags.force = true;
+					break;
+				case 'anon':
+					flags.anon = true;
+					break;
+				case 'no-browser':
+					flags.noBrowser = true;
 					break;
 				default:
 					fail(`unknown flag --${name}`);
@@ -262,14 +286,17 @@ async function createPaste(plaintext, flags) {
 	}
 	if (flags.lang) body.language = flags.lang;
 
+	const login = accountHeader(flags.host, flags);
 	let res;
 	try {
 		res = await fetch(`${flags.host}/api/paste`, {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
-				'User-Agent': UA
+				'User-Agent': UA,
+				...login
 			},
+			redirect: redirectFor(login),
 			body: JSON.stringify(body)
 		});
 	} catch (err) {
@@ -281,6 +308,10 @@ async function createPaste(plaintext, flags) {
 		try {
 			const j = await res.json();
 			if (j && j.error) msg = j.error;
+			// The server's own hint points at the website; from the CLI, signing in is the fix.
+			if (j && j.requiresAuth && !login.Authorization) {
+				msg = `${msg.replace(/\s*Sign up[^.]*\.?$/i, '')} Sign in for a larger limit: cloakbin login`;
+			}
 		} catch {
 			/* ignore */
 		}
@@ -318,12 +349,14 @@ async function pasteKeyBytes({ keyBase64url, saltBase64 }, password) {
 	return keyFromBase64url(keyBase64url);
 }
 
-async function burnPaste(host, id, access) {
+async function burnPaste(host, id, access, flags) {
+	const login = accountHeader(host, flags);
 	let res;
 	try {
 		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}/burn`, {
 			method: 'POST',
-			headers: { 'Content-Type': 'application/json', 'User-Agent': UA },
+			headers: { 'Content-Type': 'application/json', 'User-Agent': UA, ...login },
+			redirect: redirectFor(login),
 			body: JSON.stringify({ access })
 		});
 	} catch (err) {
@@ -370,14 +403,22 @@ async function burnPaste(host, id, access) {
 async function getPaste(ref, flags) {
 	const { id, keyBase64url, host } = parsePasteRef(ref, flags.host);
 
+	const login = accountHeader(host, flags);
 	let res;
 	try {
 		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}`, {
 			method: 'GET',
-			headers: { 'User-Agent': UA }
+			headers: { 'User-Agent': UA, ...login },
+			redirect: redirectFor(login)
 		});
 	} catch (err) {
 		fail(`network error: ${err.message}`);
+	}
+
+	// An ended login should not stop you reading a paste anyone with the link can read.
+	if (res.status === 401 && login.Authorization) {
+		process.stderr.write('Your login has ended (run cloakbin login); reading without it.\n');
+		return getPaste(ref, { ...flags, anon: true });
 	}
 
 	if (res.status === 404) {
@@ -425,7 +466,7 @@ async function getPaste(ref, flags) {
 			hasPassword ? flags.password : null
 		);
 		const { access } = await deriveAccessProof(keyBytes);
-		data = await burnPaste(host, id, access);
+		data = await burnPaste(host, id, access, flags);
 	}
 
 	let plaintext;
@@ -469,6 +510,85 @@ async function getPaste(ref, flags) {
 	}
 }
 
+/** The saved login for this exact server, unless --anon. */
+function accountHeader(host, flags) {
+	return flags.anon ? {} : authHeader(host);
+}
+
+/**
+ * SECURITY: a request that carries the login never follows a redirect, so the token cannot be
+ * forwarded to another server, whatever the Node version does with headers on redirect.
+ * @param {{ Authorization?: string }} login
+ */
+function redirectFor(login) {
+	return login.Authorization ? 'error' : 'follow';
+}
+
+const say = (line) => process.stderr.write(line + '\n');
+
+async function loginCommand(flags) {
+	const token = await deviceLogin(flags.host, {
+		ua: UA,
+		say,
+		open: flags.noBrowser || !process.stderr.isTTY ? undefined : openBrowser
+	});
+	saveToken(flags.host, token);
+	const me = await whoami(flags.host, token, UA).catch(() => null);
+	if (me) {
+		say(
+			statusLine(
+				'✅',
+				`Signed in as ${me.email} (${me.plan}, pastes up to ${formatSize(me.maxPasteBytes)})`
+			).trimEnd()
+		);
+	} else {
+		say(statusLine('✅', 'Signed in').trimEnd());
+	}
+}
+
+async function whoamiCommand(flags) {
+	const token = loadToken(flags.host);
+	if (!token) {
+		say(`Not signed in to ${flags.host}. Pastes are anonymous (run cloakbin login to sign in).`);
+		return;
+	}
+	let me;
+	try {
+		me = await whoami(flags.host, token, UA);
+	} catch (err) {
+		fail(`could not check the login: ${err.message}`);
+	}
+	if (!me) {
+		removeToken(flags.host, process.env, token);
+		say(`Your login for ${flags.host} has ended. Run cloakbin login to sign in again.`);
+		process.exit(1);
+	}
+	process.stdout.write(`${me.email}\n`);
+	say(`Plan: ${me.plan}. Pastes up to ${formatSize(me.maxPasteBytes)}.`);
+}
+
+async function logoutCommand(flags) {
+	const token = loadToken(flags.host);
+	if (!token) {
+		say(`Not signed in to ${flags.host}.`);
+		return;
+	}
+	let ended = false;
+	try {
+		ended = await serverLogout(flags.host, token, UA);
+	} catch {
+		/* reported below */
+	}
+	removeToken(flags.host, process.env, token);
+	if (ended) say('Signed out.');
+	else
+		say(
+			'Signed out on this machine. The server could not be reached; the login ends when it expires.'
+		);
+}
+
+const ACCOUNT_COMMANDS = { login: loginCommand, whoami: whoamiCommand, logout: logoutCommand };
+
 async function main() {
 	const { flags, positionals } = parseArgs(process.argv.slice(2));
 
@@ -479,6 +599,16 @@ async function main() {
 	if (flags.version) {
 		process.stdout.write(`cloakbin ${VERSION}\n`);
 		process.exit(0);
+	}
+
+	const accountCommand = Object.hasOwn(ACCOUNT_COMMANDS, positionals[0])
+		? ACCOUNT_COMMANDS[/** @type {keyof typeof ACCOUNT_COMMANDS} */ (positionals[0])]
+		: undefined;
+	// WHY: the command wins over a file with the same name, as in git. Upload such a file
+	// with a path: cloakbin ./login
+	if (accountCommand && positionals.length === 1) {
+		await accountCommand(flags);
+		return;
 	}
 
 	if (positionals[0] === 'get') {

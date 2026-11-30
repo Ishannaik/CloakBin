@@ -14,6 +14,10 @@ All notable changes to CloakBin are documented here. Format based on
   the paste. Password pastes are deleted after 5 wrong passwords, so for those the ID
   alone still allows a delete after 5 requests (before: 1). Pastes made by older
   clients burn as before. The CLI and web app both send the proof.
+- CLI: `cloakbin login`, `whoami` and `logout`. Login uses a device code you approve in the
+  browser, so pastes from the CLI use your cloakbin.com account's limits. The login is
+  stored per server with mode 600 and sent only to that server over https. `--anon`
+  leaves it off for one command.
 - `CREATE_REQUIRES_LOGIN=true` limits paste creation to signed-in members. Anonymous
   `POST /api/paste` returns 401 and the home page sends visitors to `/login`. Reading a
   paste by link stays open, and encryption is unchanged. Off by default.

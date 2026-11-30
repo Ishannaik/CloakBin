@@ -72,8 +72,28 @@ When uploading a real file (not stdin/`-`), the CLI auto-detects a syntax langua
 | `-p, --password <pw>`             | Password mode (PBKDF2); no `#key` in URL                                                                                                                                                                                                                                                                                                |
 | `--lang <language>`               | Language hint (`[a-zA-Z0-9_-]{1,30}`); auto-detected from file extension when omitted                                                                                                                                                                                                                                                   |
 | `--host <url>`                    | API base URL (default: `https://cloakbin.com`)                                                                                                                                                                                                                                                                                          |
+| `--anon`                          | Leave your login off for this command                                                                                                                                                                                                                                                                                                   |
+| `--no-browser`                    | `login`: print the link instead of opening a browser                                                                                                                                                                                                                                                                                    |
 | `-h, --help`                      | Show help                                                                                                                                                                                                                                                                                                                               |
 | `-v, --version`                   | Show version                                                                                                                                                                                                                                                                                                                            |
+
+## Signing in
+
+Pastes are anonymous by default. On cloakbin.com, sign in to use your account's limits from the CLI (free accounts: 500 KB per paste, Premium: 10 MB; anonymous: 100 KB):
+
+```bash
+cloakbin login      # shows a code and opens cloakbin.com/device; approve it there
+cloakbin whoami     # the signed-in account and its paste size limit
+cloakbin logout     # ends the login on the server and on this machine
+```
+
+- The login is saved per server in `~/.config/cloakbin/credentials.json` (on Windows, `%APPDATA%\cloakbin`), readable only by you. Set `CLOAKBIN_CONFIG_DIR` to use another folder.
+- It is sent only to the server it came from, and only over https (or to `localhost`).
+- It can create, read and burn pastes. It cannot change your account or billing.
+- Add `--anon` to any command to leave the login off.
+- Encryption does not change: the key still never leaves your machine.
+- `login` works with cloakbin.com. On a server without CLI sign-in, `login` says so and pastes stay anonymous.
+- To upload a file named `login`, `logout` or `whoami`, give a path: `cloakbin ./login`.
 
 ## How the crypto works
 
