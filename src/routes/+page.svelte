@@ -555,7 +555,7 @@
 
 <div
 	class="flex flex-col relative overflow-hidden"
-	style="background-color:#1a1d23; height:var(--app-height,100vh)"
+	style="background-color:#1a1d23; height:calc(var(--app-height,100vh) - var(--banner-height,0px))"
 	role="application"
 	aria-label="Paste editor with drag and drop support"
 	ondragenter={handleDragEnter}

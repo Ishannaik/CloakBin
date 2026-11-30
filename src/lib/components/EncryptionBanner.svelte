@@ -6,6 +6,24 @@
 	// Dismissed state persisted in localStorage (OSS has no preferences store)
 	let dismissed = $state(browser && localStorage.getItem('encryptionBannerDismissed') === 'true');
 
+	// Full-height pages subtract --banner-height (see app.css). The banner wraps on narrow
+	// screens, so its real height is measured rather than assumed.
+	let bannerEl = $state<HTMLDivElement | null>(null);
+	$effect(() => {
+		if (!bannerEl) return;
+		const el = bannerEl;
+		const root = document.documentElement;
+		const update = () =>
+			root.style.setProperty('--banner-height', `${el.getBoundingClientRect().height}px`);
+		const observer = new ResizeObserver(update);
+		observer.observe(el);
+		update();
+		return () => {
+			observer.disconnect();
+			root.style.removeProperty('--banner-height');
+		};
+	});
+
 	function handleDismiss() {
 		dismissed = true;
 		if (browser) localStorage.setItem('encryptionBannerDismissed', 'true');
@@ -14,7 +32,8 @@
 
 {#if !dismissed}
 	<div
-		class="w-full bg-teal-500/10 border-b border-teal-500/20 px-3 sm:px-4 py-2"
+		bind:this={bannerEl}
+		class="encryption-banner w-full bg-teal-500/10 border-b border-teal-500/20 px-3 sm:px-4 py-2"
 		transition:slide={{ duration: 200 }}
 	>
 		<div class="flex items-center justify-center gap-2 sm:gap-3 text-sm">

@@ -56,6 +56,16 @@
 	}
 }
 
+/* Height of the encryption banner above the app. Full-height pages subtract it so their bottom
+   bar stays on screen. EncryptionBanner sets the exact value; this covers the first paint. */
+:root {
+	--banner-height: 0px;
+}
+
+:root:has(.encryption-banner) {
+	--banner-height: 2.3125rem;
+}
+
 body {
 	background-color: var(--color-bg);
 	color: var(--color-text);
