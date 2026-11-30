@@ -26,6 +26,7 @@ function getAdapter(): DatabaseAdapter {
 
 	switch (dbType) {
 		case 'memory':
+			console.warn('Using Memory adapter (data will be lost on restart)');
 			return new MemoryAdapter();
 
 		case 'mongodb':
