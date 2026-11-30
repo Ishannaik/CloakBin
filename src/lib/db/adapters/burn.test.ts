@@ -11,7 +11,9 @@ const hashOf = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 function rules(
 	name: string,
 	setup: () => Promise<DatabaseAdapter>,
-	teardown?: () => Promise<void>
+	teardown?: () => Promise<void>,
+	/** Leave a paste at the attempt limit, as a delete that failed after the count was saved would. */
+	exhaust?: (id: string) => Promise<void>
 ) {
 	describe(name, () => {
 		let db: DatabaseAdapter;
@@ -89,6 +91,16 @@ function rules(
 			expect((await burn(id, hashOf(p))).status).toBe('notFound');
 		});
 
+		if (exhaust) {
+			it('a paste left at the limit by a failed delete is removed on the next try', async () => {
+				const p = proof();
+				const id = await burnPaste({ hasPassword: true, authHash: hashOf(p) });
+				await exhaust(id);
+				expect((await burn(id, hashOf(p))).status).toBe('deletedAfterTooManyAttempts');
+				expect((await burn(id, hashOf(p))).status).toBe('notFound');
+			});
+		}
+
 		it('a missing proof does not count as a wrong password', async () => {
 			const p = proof();
 			const id = await burnPaste({ hasPassword: true, authHash: hashOf(p) });
@@ -150,6 +162,10 @@ if (MONGO) {
 			// Only ever drop a database that is named as a test database
 			if (/test/i.test(mongoose.connection.name)) await mongoose.connection.dropDatabase();
 			await mongoose.disconnect();
+		},
+		async (id) => {
+			const mongoose = (await import('mongoose')).default;
+			await mongoose.models.CloakPaste.updateOne({ _id: id as never }, { $set: { failedAttempts: MAX_BURN_ATTEMPTS } });
 		}
 	);
 }

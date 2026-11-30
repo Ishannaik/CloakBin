@@ -36,7 +36,8 @@ cloakbin leak.txt --burn --expiry 1h
 
 # read a burn-after-read paste (this deletes it)
 # The server deletes it only for the right key or password. A wrong one keeps the
-# paste; a password paste is deleted after 5 wrong passwords.
+# paste; a password paste is deleted after 5 wrong passwords. Pastes made by older
+# clients burn without a check, so a wrong key or password deletes them too.
 cloakbin get 'https://cloakbin.com/AbCd1234#key' --burn
 
 # human-friendly durations (snapped up to free-tier buckets)

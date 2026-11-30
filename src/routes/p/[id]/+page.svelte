@@ -312,11 +312,27 @@
 
 	// Prove the key to the server, then burn and decrypt. A wrong password or key keeps the
 	// paste on the server, and the reader stays in the prompt to try again.
+	// WHY: a second tap while the first is still running would send a second burn, whose
+	// "gone" reply replaces the paste the first one just delivered.
+	let burnInFlight = false;
 	async function burnAndOpen() {
+		if (burnInFlight) return;
+		burnInFlight = true;
+		try {
+			await burnAndOpenOnce();
+		} finally {
+			burnInFlight = false;
+		}
+	}
+
+	async function burnAndOpenOnce() {
 		if (!pasteData) return;
 		burnConfirmed = true;
 		const isPassword = pasteData.hasPassword;
 		const promptState = isPassword ? 'needPassword' : 'needKey';
+		// WHY read now: the key derivation below takes time, and the page can move to another
+		// paste meanwhile. The burn must go to the paste the reader confirmed.
+		const pasteId = $page.params.id;
 		if (!isPassword && !manualKey.trim()) {
 			manualKey = window.location.hash.slice(1);
 		}
@@ -338,8 +354,8 @@
 			return;
 		}
 
+		if ($page.params.id !== pasteId) return;
 		try {
-			const pasteId = $page.params.id;
 			const burnResponse = await fetch(`/api/paste/${pasteId}/burn`, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json' },
