@@ -221,14 +221,24 @@ export class MongoDBAdapter implements AdminAdapter {
 			});
 			if (doc) return { success: true, data: { status: 'burned', paste: toPaste(doc) } };
 
-			const current = await Model.findOne(live, { hasPassword: 1, authHash: 1, failedAttempts: 1 }).lean();
+			const current = await Model.findOne(live, {
+				hasPassword: 1,
+				authHash: 1,
+				failedAttempts: 1
+			}).lean();
 			if (!current) return { success: true, data: { status: 'notFound' } };
 			// WHY: the delete after the last allowed miss (below) can fail after the count was saved.
 			// Such a paste can never be opened again, so finish the delete on the next request.
 			// Only the request whose delete removed it reports the deletion; racing ones see notFound.
 			if ((current.failedAttempts ?? 0) >= MAX_BURN_ATTEMPTS) {
-				const gone = await Model.deleteOne({ _id: id, failedAttempts: { $gte: MAX_BURN_ATTEMPTS } });
-				return { success: true, data: { status: gone.deletedCount === 1 ? 'deletedAfterTooManyAttempts' : 'notFound' } };
+				const gone = await Model.deleteOne({
+					_id: id,
+					failedAttempts: { $gte: MAX_BURN_ATTEMPTS }
+				});
+				return {
+					success: true,
+					data: { status: gone.deletedCount === 1 ? 'deletedAfterTooManyAttempts' : 'notFound' }
+				};
 			}
 			if (accessHash === null) return { success: true, data: { status: 'proofRequired' } };
 			// A link key is 256 random bits, so a wrong proof cannot be a guess worth limiting.
@@ -245,9 +255,15 @@ export class MongoDBAdapter implements AdminAdapter {
 			).lean();
 			if (!counted) return { success: true, data: { status: 'notFound' } };
 			if (counted.failedAttempts >= MAX_BURN_ATTEMPTS) {
-				const gone = await Model.deleteOne({ _id: id, failedAttempts: { $gte: MAX_BURN_ATTEMPTS } });
+				const gone = await Model.deleteOne({
+					_id: id,
+					failedAttempts: { $gte: MAX_BURN_ATTEMPTS }
+				});
 				// A racing request may have finished the delete first (see above); it reports it.
-				return { success: true, data: { status: gone.deletedCount === 1 ? 'deletedAfterTooManyAttempts' : 'notFound' } };
+				return {
+					success: true,
+					data: { status: gone.deletedCount === 1 ? 'deletedAfterTooManyAttempts' : 'notFound' }
+				};
 			}
 			return {
 				success: true,
