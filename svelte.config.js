@@ -16,12 +16,14 @@ const config = {
 	kit: {
 		adapter,
 		// SECURITY: the decryption key lives in the URL fragment, so any script that runs on a
-		// page can read it. SvelteKit puts a per-request nonce on its own inline bootstrap script
-		// (a hash on prerendered pages), so script-src needs neither 'unsafe-inline' nor
-		// 'unsafe-eval'. style-src keeps 'unsafe-inline': Svelte transitions (fade, slide) inject
-		// <style> elements at runtime and components render style="" attributes.
+		// page can read it. SvelteKit adds the sha256 hash of its own inline bootstrap script to
+		// script-src, so it needs neither 'unsafe-inline' nor 'unsafe-eval'. Hashes, not nonces:
+		// the home page is publicly cacheable, and a cached nonce is the same for every visitor.
+		// Hash mode cannot cover data streamed from load functions; no load function streams.
+		// style-src keeps 'unsafe-inline': Svelte transitions (fade, slide) inject <style>
+		// elements at runtime and components render style="" attributes.
 		csp: {
-			mode: 'auto',
+			mode: 'hash',
 			directives: {
 				'default-src': ['self'],
 				'script-src': ['self'],
