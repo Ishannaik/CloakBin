@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# ./check: the one command that decides "passes" for CloakBin.
+# You run it before opening a PR, agents run it before they say done, CI runs it.
+# Keep all three on this script.
+#
+# No production build here: docker.yml builds the image and smoke-tests it on every PR.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+step() { printf '\n== %s\n' "$*"; }
+have() { command -v "$1" >/dev/null 2>&1; }
+need() { have "$1" || { echo "missing tool: $1 ($2)"; exit 1; }; }
+
+# Plain text for agents and CI logs. Vitest and svelte-check colour their output under
+# GitHub Actions even when it is piped; NO_COLOR is the switch they all honour.
+[ -t 1 ] || export NO_COLOR=1
+
+need pnpm "pnpm 10.27, the version the Dockerfile uses"
+need npm "ships with Node; the cli package uses it"
+
+# cli/ is a separate npm package with its own lockfile. Without cli/node_modules, Node
+# resolves its imports from the root node_modules and the CLI is tested against the
+# app's dependency versions instead of its own. Ask for the install rather than doing it:
+# ./check reports, it doesn't change the tree.
+(cd cli && npm ls >/dev/null 2>&1) || {
+  echo "cli dependencies missing or out of date: run (cd cli && npm ci --ignore-scripts)"
+  exit 1
+}
+
+step "format (prettier)"; pnpm format:check
+step "lint (eslint)"; pnpm lint
+step "types (svelte-check)"; pnpm check
+# type-coverage also scans build/ when it exists, so nothing before this step may create it.
+step "type coverage"; pnpm run type-coverage
+step "tests (vitest)"; pnpm test
+step "cli tests"; (cd cli && npm test)
+# Known advisories are ignored by GHSA id in pnpm-workspace.yaml, so only new ones fail.
+step "advisories (pnpm audit)"; pnpm audit
+step "cli advisories (npm audit)"; (cd cli && npm audit)
+
+if have shellcheck; then
+  step "shell scripts (shellcheck)"
+  git ls-files -z '*.sh' check | xargs -0 -r shellcheck
+else echo "skip: shellcheck not installed here (CI runs it)"; fi
+if have gitleaks; then step "secrets (gitleaks)"; gitleaks git --redact .
+else echo "skip: gitleaks not installed here (CI runs it)"; fi
+
+printf '\nall checks passed\n'

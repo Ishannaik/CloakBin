@@ -24,19 +24,19 @@ pnpm dev                # http://localhost:5173
 ## Before opening a PR
 
 ```bash
-pnpm lint          # eslint
-pnpm format:check  # prettier
-pnpm check         # svelte-check + types
-pnpm test          # vitest
+(cd cli && npm ci --ignore-scripts)  # once: the CLI is its own npm package
+./check
 ```
 
-Fix anything these flag (`pnpm lint:fix` and `pnpm format` autofix most style issues).
+`./check` is the one command that must pass before a PR, and CI runs the same script. It stops at the first failure and runs, in order: Prettier (`pnpm format:check`), ESLint (`pnpm lint`), svelte-check (`pnpm check`), type coverage (`pnpm run type-coverage`), the vitest suite (`pnpm test`), the CLI tests, `pnpm audit` and the CLI's `npm audit` (new advisories only), then shellcheck and gitleaks if you have them installed.
+
+Fix anything it flags (`pnpm lint:fix` and `pnpm format` autofix most style issues).
 
 ## PR process
 
 1. Fork the repo and create a feature branch off `main`.
 2. Make your change, keeping it scoped to the issue you're addressing.
-3. Run the checks above.
+3. Run `./check`.
 4. Open a PR using the repo's PR template and link the issue it closes.
 
 That's it — no CLA, no separate style guide beyond what `pnpm lint`/`pnpm format` enforce.
