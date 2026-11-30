@@ -1,2 +1,43 @@
 onlyBuiltDependencies:
   - sharp
+
+# Supply chain: refuse to resolve any version published less than 7 days ago (in minutes).
+# Installs from the lockfile are unaffected; this only bites when adding or updating deps.
+minimumReleaseAge: 10080
+
+# `pnpm audit` (run by ./check and CI) must fail on NEW advisories only. These are the advisories
+# still reported after the lockfile refresh of 2026-11-30 that no version within package.json's
+# ranges fixes. Ignore by GHSA id, never by severity, so any advisory not listed here still fails.
+# pnpm does not warn about ignores that no longer match, so delete a line once its fix lands.
+auditConfig:
+  ignoreGhsas:
+    # @sveltejs/kit 2.70.4, the newest 2.x. Remove each when the kit 3 upgrade lands.
+    # https://github.com/advisories/GHSA-27mw-82g8-phjj: XSS via cache-control in prerendered pages;
+    # nothing is prerendered here. Fixed in kit 3.0.0.
+    - GHSA-27mw-82g8-phjj
+    # https://github.com/advisories/GHSA-pfhg-q3qv-9q6r: open redirect from use:enhance forms on
+    # routes that accept paths starting with //; there are no catch-all routes. Fixed in kit 3.0.0.
+    - GHSA-pfhg-q3qv-9q6r
+    # https://github.com/advisories/GHSA-3r8g-jcqq-3p5j: DoS in remote function forms; remote
+    # functions are not enabled or used. Fixed in kit 3.1.1.
+    - GHSA-3r8g-jcqq-3p5j
+    # https://github.com/advisories/GHSA-6cf5-gc4q-fm3x: private query.batch remote functions can
+    # collide; remote functions are not enabled or used. Fixed in kit 3.1.1.
+    - GHSA-6cf5-gc4q-fm3x
+    # cookie 0.6.0, pinned by kit 2 (^0.6). Remove when the kit 3 upgrade lands.
+    # https://github.com/advisories/GHSA-pxg6-pf52-xh8x: out-of-range characters in cookie name,
+    # path or domain; the app only sets fixed names and paths. Fixed in cookie 0.7.0.
+    - GHSA-pxg6-pf52-xh8x
+    # sharp 0.34.5 via @sveltejs/enhanced-img 0.9.x, used at build time only and no source file uses
+    # <enhanced:img>, so it processes no images. A fixed sharp needs enhanced-img 1.x (vite 8).
+    # Remove when the enhanced-img 1.x upgrade lands.
+    # https://github.com/advisories/GHSA-f88m-g3jw-g9cj: libvips CVEs. Fixed in sharp 0.35.0.
+    - GHSA-f88m-g3jw-g9cj
+    # https://github.com/advisories/GHSA-rgj7-g3m4-5g8c: libheif CVEs. Fixed in sharp 0.35.4.
+    - GHSA-rgj7-g3m4-5g8c
+    # https://github.com/advisories/GHSA-wq5f-xc86-pv6w: librsvg CVE. Fixed in sharp 0.35.5.
+    - GHSA-wq5f-xc86-pv6w
+    # minimatch 10.2.6 via type-coverage > type-coverage-core, dev tooling that only sees this
+    # repo's own globs. Remove when a type-coverage update pulls minimatch >= 11.0.1.
+    # https://github.com/advisories/GHSA-g3hv-75wg-m249: DoS via glob pattern amplification.
+    - GHSA-g3hv-75wg-m249

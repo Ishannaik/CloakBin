@@ -1,0 +1,17 @@
+# gitleaks findings reviewed and accepted. Each line is a fingerprint (commit:file:rule:line),
+# so it covers only that one occurrence; a new key-like string anywhere still fails ./check.
+
+# Crypto test vector for the access proof: fixed key, access token and auth hash the tests derive.
+bab67674c36738874d56810443d99c71cd415b6b:src/lib/accessProof.test.ts:generic-api-key:8
+bab67674c36738874d56810443d99c71cd415b6b:src/lib/accessProof.test.ts:generic-api-key:9
+bab67674c36738874d56810443d99c71cd415b6b:src/lib/accessProof.test.ts:generic-api-key:10
+bab67674c36738874d56810443d99c71cd415b6b:cli/test/access-proof.test.js:generic-api-key:11
+bab67674c36738874d56810443d99c71cd415b6b:cli/test/access-proof.test.js:generic-api-key:28
+bab67674c36738874d56810443d99c71cd415b6b:cli/test/access-proof.test.js:generic-api-key:29
+
+# parsePasteRef test key: a made-up key used to test parsing paste links.
+98cb5e4f7e55a194e6f083ea847f17f46af23809:cli/test/units.test.js:generic-api-key:321
+470c8300b40ae97c0bc917351af05bcc82a1f30a:cli/test/units.test.js:generic-api-key:330
+
+# Placeholder in the initial-commit demo text of the paste view page.
+a872787c737b9b87abca15edee645a705c3303f8:src/routes/p/[id]/+page.svelte:generic-api-key:22
