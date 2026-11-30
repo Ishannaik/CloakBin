@@ -38,6 +38,6 @@ auditConfig:
     # https://github.com/advisories/GHSA-wq5f-xc86-pv6w: librsvg CVE. Fixed in sharp 0.35.5.
     - GHSA-wq5f-xc86-pv6w
     # minimatch 10.2.6 via type-coverage > type-coverage-core, dev tooling that only sees this
-    # repo's own globs. Remove when a type-coverage update pulls minimatch 11.
+    # repo's own globs. Remove when a type-coverage update pulls minimatch >= 11.0.1.
     # https://github.com/advisories/GHSA-g3hv-75wg-m249: DoS via glob pattern amplification.
     - GHSA-g3hv-75wg-m249
