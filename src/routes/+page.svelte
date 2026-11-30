@@ -87,7 +87,11 @@
 			document.documentElement.style.setProperty('--app-height', window.innerHeight + 'px');
 		setAppHeight();
 		window.addEventListener('resize', setAppHeight);
-		return () => window.removeEventListener('resize', setAppHeight);
+		return () => {
+			window.removeEventListener('resize', setAppHeight);
+			// Other pages read --app-height too; hand them back the stylesheet's viewport-relative value
+			document.documentElement.style.removeProperty('--app-height');
+		};
 	});
 	let settingsTab = $state<'language' | 'theme'>('language'); // Which tab is active
 	let settingsSearch = $state(''); // Search filter for languages/themes
