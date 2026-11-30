@@ -666,7 +666,10 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div class="h-screen flex flex-col relative overflow-hidden">
+<div
+	class="flex flex-col relative overflow-hidden"
+	style="height:calc(var(--app-height,100vh) - var(--banner-height,0px))"
+>
 	<!-- Header -->
 	<header
 		class="flex items-center justify-between px-3 sm:px-4 py-0 sm:py-1 border-b border-zinc-800"
