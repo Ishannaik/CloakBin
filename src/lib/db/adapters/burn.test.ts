@@ -165,7 +165,10 @@ if (MONGO) {
 		},
 		async (id) => {
 			const mongoose = (await import('mongoose')).default;
-			await mongoose.models.CloakPaste.updateOne({ _id: id as never }, { $set: { failedAttempts: MAX_BURN_ATTEMPTS } });
+			await mongoose.models.CloakPaste.updateOne(
+				{ _id: id as never },
+				{ $set: { failedAttempts: MAX_BURN_ATTEMPTS } }
+			);
 		}
 	);
 }
