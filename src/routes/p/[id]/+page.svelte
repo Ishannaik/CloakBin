@@ -15,6 +15,7 @@
 	import { oneDark } from '@codemirror/theme-one-dark';
 	import type { LanguageSupport } from '@codemirror/language';
 	import { loadLanguageExtension } from '$lib/utils/codemirror';
+	import { formatRelativeTime } from '$lib/utils/relative-time';
 	import { dracula, cobalt, coolGlow, amy, bespin, espresso, noctisLilac } from 'thememirror';
 	import { EditorView, lineNumbers } from '@codemirror/view';
 	import logo from '$lib/assets/logo.svg';
@@ -110,19 +111,6 @@
 			localStorage.setItem('cloakbin_theme', selectedTheme);
 		}
 	});
-
-	// Format relative time
-	function formatRelativeTime(date: Date, now: Date): string {
-		const diffMs = date.getTime() - now.getTime();
-		const diffMins = Math.floor(diffMs / 60000);
-		const diffHours = Math.floor(diffMins / 60);
-		const diffDays = Math.floor(diffHours / 24);
-
-		if (diffMins < 0) return 'Expired';
-		if (diffMins < 60) return `${diffMins} minute${diffMins !== 1 ? 's' : ''}`;
-		if (diffHours < 24) return `${diffHours} hour${diffHours !== 1 ? 's' : ''}`;
-		return `${diffDays} day${diffDays !== 1 ? 's' : ''}`;
-	}
 
 	// Format time ago
 	function formatTimeAgo(date: Date): string {
