@@ -4,13 +4,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
 	closeSync,
 	existsSync,
+	ftruncateSync,
 	linkSync,
 	lstatSync,
 	openSync,
 	readFileSync,
 	renameSync,
 	unlinkSync,
-	writeFileSync
+	writeFileSync,
+	writeSync
 } from 'node:fs';
 import {
 	encrypt,
@@ -23,6 +25,7 @@ import { detectLanguage } from '../src/lang-detect.js';
 import { resolveExpiry } from '../src/duration.js';
 import { loadConfig } from '../src/config.js';
 import { discoverExpiryBuckets } from '../src/server-config.js';
+import { canCopyAfterLinkError } from '../src/save.js';
 import { shareUrl, validateHost as _validateHost } from '../src/host.js';
 import { parsePasteRef as parsePasteRefRaw } from '../src/paste-ref.js';
 import { statusLine } from '../src/status.js';
@@ -54,10 +57,12 @@ const DEFAULT_HOST = 'https://cloakbin.com';
 const LANG_RE = /^[a-zA-Z0-9_-]{1,30}$/;
 const UA = `cloakbin-cli/${VERSION}`;
 const argv = process.argv.slice(2);
-const endOfOptions = argv.indexOf('--');
-let jsonOutput = argv
-	.slice(0, endOfOptions === -1 ? argv.length : endOfOptions)
-	.some((arg) => arg === '--json' || arg.startsWith('--json='));
+let jsonOutput = false;
+for (let i = 0; i < argv.length && argv[i] !== '--'; i++) {
+	const arg = argv[i];
+	if (arg === '--json' || arg.startsWith('--json=')) jsonOutput = true;
+	else if (['-p', '-e', '--password', '--expiry', '--lang', '--host', '--save'].includes(arg)) i++;
+}
 
 function usage() {
 	return `cloakbin — zero-knowledge encrypted pastebin CLI
@@ -280,6 +285,35 @@ async function readInput(positionals) {
 	return null; // no input
 }
 
+// Error details are optional; a hostile body must not delay the status error indefinitely.
+async function readErrorJson(res) {
+	if (!res.body) return null;
+	const reader = res.body.getReader();
+	let timer;
+	const deadline = new Promise((resolve) => {
+		timer = setTimeout(() => resolve({ done: true }), 1000);
+	});
+	try {
+		const chunks = [];
+		let size = 0;
+		while (true) {
+			const { done, value } = await Promise.race([reader.read(), deadline]);
+			if (done) break;
+			size += value.byteLength;
+			if (size > 16 * 1024) return null;
+			chunks.push(value);
+		}
+		return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
+	} finally {
+		clearTimeout(timer);
+		try {
+			await reader.cancel();
+		} finally {
+			reader.releaseLock();
+		}
+	}
+}
+
 async function createPaste(plaintext, flags) {
 	const buckets = await discoverExpiryBuckets(flags.host, UA);
 	const resolved = resolveExpiry(flags.expiry, buckets);
@@ -338,7 +372,7 @@ async function createPaste(plaintext, flags) {
 	if (res.status !== 201) {
 		let msg = `HTTP ${res.status}`;
 		try {
-			const j = await res.json();
+			const j = await readErrorJson(res);
 			if (j && j.error) msg = j.error;
 			// The server's own hint points at the website; from the CLI, signing in is the fix.
 			if (j && j.requiresAuth && !login.Authorization) {
@@ -405,7 +439,7 @@ async function burnPaste(host, id, access, flags) {
 	if (res.status === 401) {
 		let left = null;
 		try {
-			left = (await res.json()).attemptsLeft;
+			left = (await readErrorJson(res))?.attemptsLeft;
 		} catch {
 			/* ignore */
 		}
@@ -419,7 +453,7 @@ async function burnPaste(host, id, access, flags) {
 	if (res.status === 410) {
 		let reason = null;
 		try {
-			reason = (await res.json()).reason;
+			reason = (await readErrorJson(res))?.reason;
 		} catch {
 			/* ignore */
 		}
@@ -430,9 +464,13 @@ async function burnPaste(host, id, access, flags) {
 		fail('paste was already read and deleted');
 	}
 	if (res.status === 404) {
+		await res.body?.cancel();
 		fail('paste was already read and deleted');
 	}
-	if (res.status !== 200) fail(`HTTP ${res.status}`);
+	if (res.status !== 200) {
+		await res.body?.cancel();
+		fail(`HTTP ${res.status}`);
+	}
 	try {
 		return await res.json();
 	} catch {
@@ -441,6 +479,39 @@ async function burnPaste(host, id, access, flags) {
 }
 
 async function getPaste(ref, flags) {
+	if (flags.save && !flags.force && lstatSync(flags.save, { throwIfNoEntry: false })) {
+		fail(`refusing to overwrite ${flags.save}; use --force`);
+	}
+	const staged = {
+		tmp: flags.save ? `${flags.save}.${randomUUID()}.tmp` : null,
+		fd: undefined,
+		retained: false,
+		burned: false
+	};
+	let created = false;
+	try {
+		if (staged.tmp) {
+			try {
+				staged.fd = openSync(staged.tmp, 'wx', 0o600);
+				created = true;
+				// Probe an actual write before consuming a one-read paste; keep the offset at zero.
+				writeSync(staged.fd, '\0', 0);
+				ftruncateSync(staged.fd, 0);
+			} catch (err) {
+				fail(`could not stage save to ${flags.save}; paste was not read: ${err.message}`);
+			}
+		}
+		await readPaste(ref, flags, staged);
+	} finally {
+		try {
+			if (staged.fd !== undefined) closeSync(staged.fd);
+		} finally {
+			if (created && !staged.retained && existsSync(staged.tmp)) unlinkSync(staged.tmp);
+		}
+	}
+}
+
+async function readPaste(ref, flags, staged) {
 	const { id, keyBase64url, host } = parsePasteRef(ref, flags.host);
 
 	const login = accountHeader(host, flags);
@@ -462,16 +533,17 @@ async function getPaste(ref, flags) {
 		if (!flags.save) {
 			process.stderr.write('Your login has ended (run cloakbin login); reading without it.\n');
 		}
-		return getPaste(ref, { ...flags, anon: true });
+		return readPaste(ref, { ...flags, anon: true }, staged);
 	}
 
 	if (res.status === 404) {
+		await res.body?.cancel();
 		fail('paste not found or expired');
 	}
 	if (res.status !== 200) {
 		let msg = `HTTP ${res.status}`;
 		try {
-			const j = await res.json();
+			const j = await readErrorJson(res);
 			if (j && j.error) msg = j.error;
 		} catch {
 			/* ignore */
@@ -495,9 +567,6 @@ async function getPaste(ref, flags) {
 	if (!hasPassword && !keyBase64url) {
 		fail('missing #key in URL');
 	}
-	if (flags.save && !flags.force && lstatSync(flags.save, { throwIfNoEntry: false })) {
-		fail(`refusing to overwrite ${flags.save}; use --force`);
-	}
 
 	// A burn-after-read paste can be read once. Its content comes only from the burn
 	// endpoint, which deletes the paste in the same step, so ask for explicit consent.
@@ -511,6 +580,7 @@ async function getPaste(ref, flags) {
 		);
 		const { access } = await deriveAccessProof(keyBytes);
 		data = await burnPaste(host, id, access, flags);
+		staged.burned = true;
 	}
 
 	let plaintext;
@@ -531,38 +601,33 @@ async function getPaste(ref, flags) {
 	if (flags.save) {
 		// Hard links publish atomically; filesystems without them use exclusive creation.
 		// Keep the completed temp file on publication failure: a burn cannot be retried.
-		const tmp = `${flags.save}.${randomUUID()}.tmp`;
-		let fd;
-		let created = false;
-		let retained = false;
+		const { tmp, fd } = staged;
+		let completed = false;
 		try {
-			fd = openSync(tmp, 'wx', 0o600);
-			created = true;
 			writeFileSync(fd, plaintext);
 			closeSync(fd);
-			fd = undefined;
-			try {
-				if (flags.force) renameSync(tmp, flags.save);
-				else {
+			staged.fd = undefined;
+			completed = true;
+			if (flags.force) renameSync(tmp, flags.save);
+			else {
+				try {
+					linkSync(tmp, flags.save);
+				} catch (err) {
+					if (!canCopyAfterLinkError(err)) throw err;
+					const destination = openSync(flags.save, 'wx', 0o600);
 					try {
-						linkSync(tmp, flags.save);
-					} catch (err) {
-						if (!['EPERM', 'ENOTSUP', 'EXDEV'].includes(err.code)) throw err;
-						const destination = openSync(flags.save, 'wx', 0o600);
-						try {
-							writeFileSync(destination, plaintext);
-						} finally {
-							closeSync(destination);
-						}
+						writeFileSync(destination, plaintext);
+					} finally {
+						closeSync(destination);
 					}
 				}
-			} catch (err) {
-				retained = true;
-				fail(`could not save to ${flags.save}; decrypted data retained at ${tmp}: ${err.message}`);
 			}
-		} finally {
-			if (fd !== undefined) closeSync(fd);
-			if (created && !retained && existsSync(tmp)) unlinkSync(tmp);
+		} catch (err) {
+			staged.retained = staged.burned;
+			const recovery = staged.retained
+				? `; decrypted data retained at ${tmp}${completed ? '' : ' (possibly incomplete)'}`
+				: '';
+			fail(`could not save to ${flags.save}${recovery}: ${err.message}`);
 		}
 		const sha256 = createHash('sha256').update(plaintext).digest('hex');
 		if (flags.json) {

@@ -90,19 +90,19 @@ cloakbin get '<link>' --save ./received.secret --burn
 cloakbin get '<link>' --save ./received.secret --burn --json
 ```
 
-`--save` never prints decrypted content, including on errors. It creates the temporary file with mode **0600** before publishing it at the requested path; any existing destination, including a dangling symlink, is refused before burning unless `--force` is given. POSIX permission bits apply on Unix; use a private directory with suitable ACLs on Windows. Normal mode prints nothing to stdout and one stderr receipt: `Saved to <file> (<N> bytes, sha256 <first 12 hex>)`. Config `burn` applies only to creation, never consent to reading.
+`--save` never prints decrypted content, including on errors. Before requesting a paste, it exclusively creates a temporary file with mode **0600** in the destination directory and probes a write; staging failures refuse the read without burning. Any existing destination, including a dangling symlink, is refused before burning unless `--force` is given. POSIX permission bits apply on Unix; use a private directory with suitable ACLs on Windows. Normal mode prints nothing to stdout and one stderr receipt: `Saved to <file> (<N> bytes, sha256 <first 12 hex>)`. Config `burn` applies only to creation, never consent to reading.
 
-Filesystems without hard links use exclusive destination creation with mode **0600**, without following symlinks. If publication fails, the CLI exits 1, keeps the completed private temporary file, and reports its recovery path on stderr (inside `error` in JSON mode), never its contents. Recover from that file rather than retrying a burned link; the requested destination may be incomplete after a write failure.
+Filesystems without hard links (including Windows FAT/exFAT) use exclusive destination creation with mode **0600**, without following symlinks. After a burn, save failures exit 1 and retain the private temporary file, reporting its recovery path on stderr (inside `error` in JSON mode), never its contents. Publication failures retain the complete plaintext; a later disk/write failure can leave incomplete data despite the staging probe. Recover from that file rather than retrying a burned link. Errors before a successful burn remove the staged file.
 
 `--json` emits one JSON object to stdout on success, with no status chatter:
 
 - Create: `{"url":"…","id":"…","expiresAt":"…","burn":true}` (`expiresAt` is `null` if an older server omits it).
 - Get with `--save`: `{"saved":"./received.secret","bytes":123,"sha256":"<full 64 hex>"}`.
-- Errors: `{"error":"…"}` on stderr, empty stdout, exit 1.
+- Errors: `{"error":"…"}` on stderr, empty stdout, exit 1. For parse errors, `--json` must appear as a flag, not an option's value.
 
 JSON mode requires `--save` for `get`; it is not supported for account commands. CLI commands never prompt for passwords or burn consent. When either stdin or stdout is not a terminal, `login` behaves like `--no-browser`: it prints the verification link and code to stderr without opening a browser or prompting, then polls until approved, denied or expired. Polling uses the existing server-provided expiry deadline. `--no-browser` also keeps interactive login from opening a browser.
 
-Before each upload, the CLI discovers allowed expiry buckets with `GET /api/config` (5-second timeout, **16 KiB** response limit enforced on both declared and streamed bytes). Durations snap up to the smallest allowed bucket that fits, capped at the largest. Missing, unavailable, oversized or malformed discovery falls back to `1h`, `24h`, `7d`, `30d`, `1y`. Other network calls have a 30-second timeout.
+Before each upload, the CLI discovers allowed expiry buckets with `GET /api/config` (5-second timeout, **16 KiB** response limit enforced on both declared and streamed bytes). Durations snap up to the smallest allowed bucket that fits, capped at the largest. Missing, unavailable, oversized or malformed discovery falls back to `1h`, `24h`, `7d`, `30d`, `1y`. Other network calls have a 30-second timeout. Paste error bodies are cancelled before failing; optional error details are limited to 1 second and 16 KiB.
 
 Copy into `AGENTS.md`, `CLAUDE.md`, or any agent's instructions:
 

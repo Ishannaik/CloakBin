@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import {
+	chmodSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	readdirSync,
@@ -27,6 +29,7 @@ let burns = 0;
 let logins = 0;
 let polls = 0;
 const token = `test-only-${randomBytes(24).toString('hex')}`;
+let errorResponse;
 let passed = 0;
 let failed = 0;
 
@@ -63,6 +66,14 @@ const server = createServer((req, res) => {
 	if (!paste) return send(404, { error: 'Not found' });
 	const burning = req.method === 'POST' && parts[4] === 'burn';
 	if (burning) burns++;
+	if (errorResponse && (errorResponse.mode !== 'burn' || burning)) {
+		const response = errorResponse;
+		res.on('close', () => (response.closed = true));
+		res.writeHead(response.status, { 'Content-Type': 'application/json' });
+		if (response.data) res.end(JSON.stringify(response.data));
+		else res.flushHeaders();
+		return;
+	}
 	send(200, {
 		content: paste.burn && !burning ? null : paste.enc.contentBase64,
 		salt: paste.enc.saltBase64,
@@ -138,6 +149,119 @@ const noPlaintext = (result) => {
 };
 
 try {
+	for (const mode of ['missing', 'readonly', 'write-failure']) {
+		await test(`${mode}: staging refuses without burning or leaving a temp file`, async () => {
+			const destinationDir = join(dir, mode);
+			if (mode !== 'missing') mkdirSync(destinationDir);
+			if (mode === 'readonly') chmodSync(destinationDir, 0o500);
+			const before = burns;
+			try {
+				const result = await run(
+					['get', link('burn'), '--burn', '--save', join(destinationDir, 'out')],
+					{
+						fsSetup:
+							mode === 'write-failure'
+								? `
+						fs.writeSync = fs.writeFileSync = () => { throw new Error('test staging write failure'); };
+					`
+								: ''
+					}
+				);
+				noPlaintext(result);
+				assert.equal(result.status, 1);
+				assert.equal(result.stdout, '');
+				assert.equal(burns - before, 0, 'staging failure must record zero burns');
+				assert.match(result.stderr, /could not stage/);
+				if (mode !== 'missing') assert.deepEqual(readdirSync(destinationDir), []);
+			} finally {
+				if (mode === 'readonly') chmodSync(destinationDir, 0o700);
+			}
+		});
+	}
+
+	await test('link fallback classifier includes EISDIR but not destination or I/O errors', async () => {
+		const { canCopyAfterLinkError } = await import('../src/save.js');
+		for (const code of ['EPERM', 'ENOTSUP', 'EXDEV', 'EISDIR']) {
+			assert.equal(canCopyAfterLinkError({ code }), true, code);
+		}
+		for (const code of ['EEXIST', 'EACCES', 'EIO', undefined]) {
+			assert.equal(canCopyAfterLinkError({ code }), false, code);
+		}
+	});
+
+	await test('EISDIR falls back to a private exclusive destination after burn', async () => {
+		const saved = join(dir, 'fat.out');
+		const result = await run(['get', link('burn'), '--burn', '--save', saved], {
+			fsSetup: `fs.linkSync = () => { throw Object.assign(new Error('test FAT link error'), { code: 'EISDIR' }); };`
+		});
+		noPlaintext(result);
+		try {
+			assert.equal(result.status, 0, result.stderr);
+			assert.deepEqual(readFileSync(saved), plaintext);
+			assert.equal(statSync(saved).mode & 0o777, 0o600);
+		} finally {
+			for (const name of readdirSync(dir).filter((name) => name.startsWith('fat.out.')))
+				rmSync(join(dir, name));
+		}
+	});
+
+	for (const mode of ['get', 'burn']) {
+		for (const status of [401, 404, 410, 500]) {
+			await test(`${mode} HTTP ${status}: unfinished error body is cancelled promptly`, async () => {
+				errorResponse = { mode, status, closed: false };
+				try {
+					const result = await run(
+						['get', link('burn'), '--burn', '--save', join(dir, 'error.out')],
+						{ timeout: 2500 }
+					);
+					noPlaintext(result);
+					assert.equal(result.timedOut, false, 'CLI waited for an unfinished error body');
+					assert.equal(result.status, 1);
+					assert.equal(result.stdout, '');
+					assert.equal(errorResponse.closed, true);
+					assert.equal(
+						readdirSync(dir).some((name) => name.endsWith('.tmp')),
+						false
+					);
+				} finally {
+					server.closeAllConnections();
+					errorResponse = undefined;
+				}
+			});
+		}
+	}
+
+	for (const [status, data, message] of [
+		[401, { attemptsLeft: 3 }, /3 tries left/],
+		[410, { reason: 'tooManyAttempts' }, /deleted unread/]
+	]) {
+		await test(`burn HTTP ${status}: completed error details survive cancellation`, async () => {
+			errorResponse = { mode: 'burn', status, data };
+			try {
+				const result = await run(['get', link('burn'), '--burn', '--save', join(dir, 'error.out')]);
+				assert.equal(result.status, 1);
+				assert.match(result.stderr, message);
+				assert.equal(
+					readdirSync(dir).some((name) => name.endsWith('.tmp')),
+					false
+				);
+			} finally {
+				errorResponse = undefined;
+			}
+		});
+	}
+
+	await test('parse errors do not treat consumed option values as JSON flags', async () => {
+		for (const flag of ['-p', '--password', '-e', '--expiry', '--lang', '--host', '--save']) {
+			const result = await run(['get', flag, '--json', '--unknown']);
+			assert.equal(result.status, 1);
+			assert.equal(result.stdout, '');
+			assert.match(result.stderr, /^Error: /);
+		}
+		const standalone = await run(['get', '-p', '--json', '--unknown', '--json']);
+		assert.equal(standalone.stderr, '{"error":"unknown flag --unknown"}\n');
+	});
+
 	for (const mode of pastes.keys()) {
 		await test(`${mode}: private --save, exact receipt, no plaintext on either stream`, async () => {
 			const saved = join(dir, `${mode}.out`);
