@@ -26,24 +26,17 @@ import { resolveMaxPasteBytes, utf8ByteLength } from '$lib/server/maxPasteBytes'
 import { validateBurnAfterRead } from '$lib/server/burnAfterRead';
 import { canCreatePaste } from '$lib/server/accounts/config';
 import { createRequiresLogin } from '$lib/server/accounts/env';
+import {
+	EXPIRY_DURATIONS,
+	EXPIRY_OPTIONS,
+	isExpiryOption,
+	type ExpiryOption
+} from '$lib/server/expiry';
 
 /** Max UTF-8 bytes for paste content; override with MAX_PASTE_BYTES (default 10 MiB). */
 const MAX_PASTE_BYTES = resolveMaxPasteBytes(env.MAX_PASTE_BYTES);
 
-const EXPIRY_DURATIONS = {
-	'10m': 10 * 60 * 1000, // 10 minutes in ms
-	'30m': 30 * 60 * 1000, // 30 minutes in ms
-	'1h': 60 * 60 * 1000, // 1 hour in ms
-	'24h': 24 * 60 * 60 * 1000, // 24 hours in ms
-	'7d': 7 * 24 * 60 * 60 * 1000, // 7 days in ms
-	'30d': 30 * 24 * 60 * 60 * 1000 // 30 days in ms
-} as const;
-
-type ExpiryOption = keyof typeof EXPIRY_DURATIONS;
-
-/** Own keys only: `in` would also accept inherited names such as "constructor" or "__proto__". */
-const isExpiryOption = (value: unknown): value is ExpiryOption =>
-	typeof value === 'string' && Object.hasOwn(EXPIRY_DURATIONS, value);
+const EXPIRY_ERROR = `Expiry must be one of: ${EXPIRY_OPTIONS.map((option) => `"${option}"`).join(', ')}`;
 
 interface CreatePasteRequest {
 	content: string;
@@ -92,10 +85,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 		// Validate expiry
 		if (!isExpiryOption(expiry)) {
-			return json(
-				{ error: 'Expiry must be one of: "10m", "30m", "1h", "24h", "7d", "30d"' },
-				{ status: 400 }
-			);
+			return json({ error: EXPIRY_ERROR }, { status: 400 });
 		}
 
 		// Calculate expiration date
