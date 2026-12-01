@@ -1,6 +1,19 @@
 #!/usr/bin/env node
 
-import { existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+	closeSync,
+	existsSync,
+	ftruncateSync,
+	linkSync,
+	lstatSync,
+	openSync,
+	readFileSync,
+	renameSync,
+	unlinkSync,
+	writeFileSync,
+	writeSync
+} from 'node:fs';
 import {
 	encrypt,
 	decrypt,
@@ -10,6 +23,9 @@ import {
 } from '../src/crypto.js';
 import { detectLanguage } from '../src/lang-detect.js';
 import { resolveExpiry } from '../src/duration.js';
+import { loadConfig } from '../src/config.js';
+import { discoverExpiryBuckets } from '../src/server-config.js';
+import { canCopyAfterLinkError } from '../src/save.js';
 import { shareUrl, validateHost as _validateHost } from '../src/host.js';
 import { parsePasteRef as parsePasteRefRaw } from '../src/paste-ref.js';
 import { statusLine } from '../src/status.js';
@@ -40,6 +56,13 @@ const VERSION = '0.1.0';
 const DEFAULT_HOST = 'https://cloakbin.com';
 const LANG_RE = /^[a-zA-Z0-9_-]{1,30}$/;
 const UA = `cloakbin-cli/${VERSION}`;
+const argv = process.argv.slice(2);
+let jsonOutput = false;
+for (let i = 0; i < argv.length && argv[i] !== '--'; i++) {
+	const arg = argv[i];
+	if (arg === '--json' || arg.startsWith('--json=')) jsonOutput = true;
+	else if (['-p', '-e', '--password', '--expiry', '--lang', '--host', '--save'].includes(arg)) i++;
+}
 
 function usage() {
 	return `cloakbin — zero-knowledge encrypted pastebin CLI
@@ -53,24 +76,31 @@ Usage:
   cloakbin logout                  Sign out on this machine and on the server
 
 Flags:
-  -e, --expiry <bucket|duration>   Expiry: 1h|24h|7d|30d|1y or e.g. 2h30m, 3d (default: 7d)
+  -e, --expiry <bucket|duration>   Server expiry bucket or duration, e.g. 30m (config or 7d)
       --burn                       Create: burn after the first read. Get: confirm reading
                                    a burn-after-read paste, which deletes it
+      --no-burn                    Override the config's create burn default
   -p, --password <pw>              Password-protect (no key in URL)
       --lang <language>            Syntax language hint (auto-detected from file ext)
-      --host <url>                 API host (default: https://cloakbin.com)
-      --save <file>                Write decrypted output to a file instead of stdout
+      --host <url>                 Server: flag > CLOAKBIN_HOST > config > https://cloakbin.com
+      --save <file>                Save privately (0600); never print decrypted contents
+      --json                       JSON create/save receipts; JSON errors on stderr
       --force                      Overwrite an existing file when used with --save
       --anon                       Do not use your login for this command
-      --no-browser                 login: print the link instead of opening a browser
+      --no-browser                 Interactive login: do not open a browser
   -h, --help                       Show help
   -v, --version                    Show version
+
+Defaults: <configDir>/config.json: {"host":"https://your-server","burn":true,"expiry":"1h"}
+Config dir: CLOAKBIN_CONFIG_DIR, or XDG_CONFIG_HOME/cloakbin, or ~/.config/cloakbin.
+Windows default: %APPDATA%\\cloakbin. Config burn applies only to create.
+Non-TTY login prints its link and polls for approval; never opens a browser or prompts.
+Exit codes: 0 success; 1 arguments, config, network, decryption or file error.
 `;
 }
 
 function fail(msg) {
-	process.stderr.write(`Error: ${msg}\n`);
-	process.exit(1);
+	throw new Error(msg);
 }
 
 function requirePassword(value) {
@@ -81,15 +111,16 @@ function requirePassword(value) {
 /** Hand-rolled flag parser: supports --flag value and --flag=value */
 function parseArgs(argv) {
 	const flags = {
-		expiry: '7d',
-		burn: false,
+		expiry: undefined,
+		burn: undefined,
 		password: null,
 		lang: null,
-		host: DEFAULT_HOST,
+		host: undefined,
 		save: null,
 		force: false,
 		anon: false,
 		noBrowser: false,
+		json: false,
 		help: false,
 		version: false
 	};
@@ -124,6 +155,12 @@ function parseArgs(argv) {
 					break;
 				case 'burn':
 					flags.burn = true;
+					break;
+				case 'no-burn':
+					flags.burn = false;
+					break;
+				case 'json':
+					flags.json = true;
 					break;
 				case 'expiry':
 					value = value !== undefined ? value : argv[++i];
@@ -207,8 +244,6 @@ function parseArgs(argv) {
 		i++;
 	}
 
-	// strip trailing slash from host
-	flags.host = flags.host.replace(/\/+$/, '');
 	return { flags, positionals };
 }
 
@@ -250,18 +285,48 @@ async function readInput(positionals) {
 	return null; // no input
 }
 
+// Error details are optional; a hostile body must not delay the status error indefinitely.
+async function readErrorJson(res) {
+	if (!res.body) return null;
+	const reader = res.body.getReader();
+	let timer;
+	const deadline = new Promise((resolve) => {
+		timer = setTimeout(() => resolve({ done: true }), 1000);
+	});
+	try {
+		const chunks = [];
+		let size = 0;
+		while (true) {
+			const { done, value } = await Promise.race([reader.read(), deadline]);
+			if (done) break;
+			size += value.byteLength;
+			if (size > 16 * 1024) return null;
+			chunks.push(value);
+		}
+		return JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
+	} finally {
+		clearTimeout(timer);
+		try {
+			await reader.cancel();
+		} finally {
+			reader.releaseLock();
+		}
+	}
+}
+
 async function createPaste(plaintext, flags) {
-	const resolved = resolveExpiry(flags.expiry);
+	const buckets = await discoverExpiryBuckets(flags.host, UA);
+	const resolved = resolveExpiry(flags.expiry, buckets);
 	if (!resolved) {
 		fail(
 			`invalid expiry "${flags.expiry}" — use 1h|24h|7d|30d|1y or a duration like 2h30m, 3d, 1w2d`
 		);
 	}
-	if (resolved.snapped || resolved.capped) {
+	if (!flags.json && (resolved.snapped || resolved.capped)) {
 		process.stderr.write(
 			statusLine(
 				'⏳',
-				`expiry ${flags.expiry} → applied ${resolved.bucket} (free tier uses fixed buckets; exact expiry is a premium feature)`
+				`expiry ${flags.expiry} → applied ${resolved.bucket} (server uses fixed buckets)`
 			)
 		);
 	}
@@ -297,6 +362,7 @@ async function createPaste(plaintext, flags) {
 				...login
 			},
 			redirect: redirectFor(login),
+			signal: AbortSignal.timeout(30_000),
 			body: JSON.stringify(body)
 		});
 	} catch (err) {
@@ -306,7 +372,7 @@ async function createPaste(plaintext, flags) {
 	if (res.status !== 201) {
 		let msg = `HTTP ${res.status}`;
 		try {
-			const j = await res.json();
+			const j = await readErrorJson(res);
 			if (j && j.error) msg = j.error;
 			// The server's own hint points at the website; from the CLI, signing in is the fix.
 			if (j && j.requiresAuth && !login.Authorization) {
@@ -328,11 +394,18 @@ async function createPaste(plaintext, flags) {
 
 	const url = shareUrl(flags.host, data.id, enc.keyBase64url);
 
-	process.stderr.write(statusLine('🔒', 'Encrypted locally — server only received ciphertext'));
-	if (flags.password) {
-		process.stderr.write('Password mode: recipient must supply the password to decrypt.\n');
+	if (flags.json) {
+		process.stdout.write(
+			JSON.stringify({ url, id: data.id, expiresAt: data.expiresAt ?? null, burn: flags.burn }) +
+				'\n'
+		);
+	} else {
+		process.stderr.write(statusLine('🔒', 'Encrypted locally — server only received ciphertext'));
+		if (flags.password) {
+			process.stderr.write('Password mode: recipient must supply the password to decrypt.\n');
+		}
+		process.stdout.write(url + '\n');
 	}
-	process.stdout.write(url + '\n');
 }
 
 function parsePasteRef(ref, defaultHost) {
@@ -357,6 +430,7 @@ async function burnPaste(host, id, access, flags) {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json', 'User-Agent': UA, ...login },
 			redirect: redirectFor(login),
+			signal: AbortSignal.timeout(30_000),
 			body: JSON.stringify({ access })
 		});
 	} catch (err) {
@@ -365,7 +439,7 @@ async function burnPaste(host, id, access, flags) {
 	if (res.status === 401) {
 		let left = null;
 		try {
-			left = (await res.json()).attemptsLeft;
+			left = (await readErrorJson(res))?.attemptsLeft;
 		} catch {
 			/* ignore */
 		}
@@ -379,7 +453,7 @@ async function burnPaste(host, id, access, flags) {
 	if (res.status === 410) {
 		let reason = null;
 		try {
-			reason = (await res.json()).reason;
+			reason = (await readErrorJson(res))?.reason;
 		} catch {
 			/* ignore */
 		}
@@ -390,9 +464,13 @@ async function burnPaste(host, id, access, flags) {
 		fail('paste was already read and deleted');
 	}
 	if (res.status === 404) {
+		await res.body?.cancel();
 		fail('paste was already read and deleted');
 	}
-	if (res.status !== 200) fail(`HTTP ${res.status}`);
+	if (res.status !== 200) {
+		await res.body?.cancel();
+		fail(`HTTP ${res.status}`);
+	}
 	try {
 		return await res.json();
 	} catch {
@@ -401,6 +479,39 @@ async function burnPaste(host, id, access, flags) {
 }
 
 async function getPaste(ref, flags) {
+	if (flags.save && !flags.force && lstatSync(flags.save, { throwIfNoEntry: false })) {
+		fail(`refusing to overwrite ${flags.save}; use --force`);
+	}
+	const staged = {
+		tmp: flags.save ? `${flags.save}.${randomUUID()}.tmp` : null,
+		fd: undefined,
+		retained: false,
+		burned: false
+	};
+	let created = false;
+	try {
+		if (staged.tmp) {
+			try {
+				staged.fd = openSync(staged.tmp, 'wx', 0o600);
+				created = true;
+				// Probe an actual write before consuming a one-read paste; keep the offset at zero.
+				writeSync(staged.fd, '\0', 0);
+				ftruncateSync(staged.fd, 0);
+			} catch (err) {
+				fail(`could not stage save to ${flags.save}; paste was not read: ${err.message}`);
+			}
+		}
+		await readPaste(ref, flags, staged);
+	} finally {
+		try {
+			if (staged.fd !== undefined) closeSync(staged.fd);
+		} finally {
+			if (created && !staged.retained && existsSync(staged.tmp)) unlinkSync(staged.tmp);
+		}
+	}
+}
+
+async function readPaste(ref, flags, staged) {
 	const { id, keyBase64url, host } = parsePasteRef(ref, flags.host);
 
 	const login = accountHeader(host, flags);
@@ -409,7 +520,8 @@ async function getPaste(ref, flags) {
 		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}`, {
 			method: 'GET',
 			headers: { 'User-Agent': UA, ...login },
-			redirect: redirectFor(login)
+			redirect: redirectFor(login),
+			signal: AbortSignal.timeout(30_000)
 		});
 	} catch (err) {
 		fail(`network error: ${err.message}`);
@@ -417,17 +529,21 @@ async function getPaste(ref, flags) {
 
 	// An ended login should not stop you reading a paste anyone with the link can read.
 	if (res.status === 401 && login.Authorization) {
-		process.stderr.write('Your login has ended (run cloakbin login); reading without it.\n');
-		return getPaste(ref, { ...flags, anon: true });
+		await res.body?.cancel();
+		if (!flags.save) {
+			process.stderr.write('Your login has ended (run cloakbin login); reading without it.\n');
+		}
+		return readPaste(ref, { ...flags, anon: true }, staged);
 	}
 
 	if (res.status === 404) {
+		await res.body?.cancel();
 		fail('paste not found or expired');
 	}
 	if (res.status !== 200) {
 		let msg = `HTTP ${res.status}`;
 		try {
-			const j = await res.json();
+			const j = await readErrorJson(res);
 			if (j && j.error) msg = j.error;
 		} catch {
 			/* ignore */
@@ -451,9 +567,6 @@ async function getPaste(ref, flags) {
 	if (!hasPassword && !keyBase64url) {
 		fail('missing #key in URL');
 	}
-	if (flags.save && existsSync(flags.save) && !flags.force) {
-		fail(`refusing to overwrite ${flags.save}; use --force`);
-	}
 
 	// A burn-after-read paste can be read once. Its content comes only from the burn
 	// endpoint, which deletes the paste in the same step, so ask for explicit consent.
@@ -467,6 +580,7 @@ async function getPaste(ref, flags) {
 		);
 		const { access } = await deriveAccessProof(keyBytes);
 		data = await burnPaste(host, id, access, flags);
+		staged.burned = true;
 	}
 
 	let plaintext;
@@ -485,25 +599,46 @@ async function getPaste(ref, flags) {
 	}
 
 	if (flags.save) {
-		if (existsSync(flags.save) && !flags.force) {
-			fail(`refusing to overwrite ${flags.save}; use --force`);
-		}
-		// Write to a temp file and rename into place so a mid-write failure
-		// (disk full, quota, signal) never leaves a truncated file at the
-		// destination, and so the check-then-write has no TOCTOU window.
-		const tmp = `${flags.save}.${process.pid}.tmp`;
+		// Hard links publish atomically; filesystems without them use exclusive creation.
+		// Keep the completed temp file on publication failure: a burn cannot be retried.
+		const { tmp, fd } = staged;
+		let completed = false;
 		try {
-			writeFileSync(tmp, plaintext);
-			renameSync(tmp, flags.save);
-		} catch (err) {
-			try {
-				unlinkSync(tmp);
-			} catch {
-				/* best effort */
+			writeFileSync(fd, plaintext);
+			closeSync(fd);
+			staged.fd = undefined;
+			completed = true;
+			if (flags.force) renameSync(tmp, flags.save);
+			else {
+				try {
+					linkSync(tmp, flags.save);
+				} catch (err) {
+					if (!canCopyAfterLinkError(err)) throw err;
+					const destination = openSync(flags.save, 'wx', 0o600);
+					try {
+						writeFileSync(destination, plaintext);
+					} finally {
+						closeSync(destination);
+					}
+				}
 			}
-			fail(err.message);
+		} catch (err) {
+			staged.retained = staged.burned;
+			const recovery = staged.retained
+				? `; decrypted data retained at ${tmp}${completed ? '' : ' (possibly incomplete)'}`
+				: '';
+			fail(`could not save to ${flags.save}${recovery}: ${err.message}`);
 		}
-		process.stderr.write(`Saved to ${flags.save}\n`);
+		const sha256 = createHash('sha256').update(plaintext).digest('hex');
+		if (flags.json) {
+			process.stdout.write(
+				JSON.stringify({ saved: flags.save, bytes: plaintext.length, sha256 }) + '\n'
+			);
+		} else {
+			process.stderr.write(
+				`Saved to ${flags.save} (${plaintext.length} bytes, sha256 ${sha256.slice(0, 12)})\n`
+			);
+		}
 	} else {
 		// print plaintext exactly — no extra trailing newline beyond content
 		process.stdout.write(plaintext);
@@ -530,7 +665,10 @@ async function loginCommand(flags) {
 	const token = await deviceLogin(flags.host, {
 		ua: UA,
 		say,
-		open: flags.noBrowser || !process.stderr.isTTY ? undefined : openBrowser
+		open:
+			flags.noBrowser || !process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY
+				? undefined
+				: openBrowser
 	});
 	saveToken(flags.host, token);
 	const me = await whoami(flags.host, token, UA).catch(() => null);
@@ -590,7 +728,8 @@ async function logoutCommand(flags) {
 const ACCOUNT_COMMANDS = { login: loginCommand, whoami: whoamiCommand, logout: logoutCommand };
 
 async function main() {
-	const { flags, positionals } = parseArgs(process.argv.slice(2));
+	const { flags, positionals } = parseArgs(argv);
+	jsonOutput = flags.json;
 
 	if (flags.help) {
 		process.stdout.write(usage());
@@ -601,17 +740,24 @@ async function main() {
 		process.exit(0);
 	}
 
+	const config = await loadConfig();
+	flags.host = _validateHost(
+		flags.host ?? (process.env.CLOAKBIN_HOST || config.host || DEFAULT_HOST)
+	).replace(/\/+$/, '');
+
 	const accountCommand = Object.hasOwn(ACCOUNT_COMMANDS, positionals[0])
 		? ACCOUNT_COMMANDS[/** @type {keyof typeof ACCOUNT_COMMANDS} */ (positionals[0])]
 		: undefined;
 	// WHY: the command wins over a file with the same name, as in git. Upload such a file
 	// with a path: cloakbin ./login
 	if (accountCommand && positionals.length === 1) {
+		if (flags.json) fail('--json is supported for create and get --save, not account commands');
 		await accountCommand(flags);
 		return;
 	}
 
 	if (positionals[0] === 'get') {
+		if (flags.json && !flags.save) fail('get --json requires --save');
 		const ref = positionals[1];
 		if (!ref) fail('usage: cloakbin get <url-or-id>');
 		await getPaste(ref, flags);
@@ -619,15 +765,16 @@ async function main() {
 	}
 
 	// create mode
+	flags.expiry ??= config.expiry ?? '7d';
+	flags.burn ??= config.burn ?? false;
 	const input = await readInput(positionals);
 	if (input === null) {
-		process.stderr.write(usage());
-		process.exit(1);
+		fail('no input; supply a file or pipe content (see --help)');
 	}
 	if (input.content.length === 0) {
 		fail('no input');
 	}
-	if (!isUtf8(input.content)) {
+	if (!flags.json && !isUtf8(input.content)) {
 		process.stderr.write(
 			'Note: binary input. `cloakbin get --save <file>` restores it byte for byte; the web page shows it as text.\n'
 		);
@@ -638,10 +785,12 @@ async function main() {
 		const detected = detectLanguage(input.filename);
 		if (detected != null && LANG_RE.test(detected)) {
 			flags.lang = detected;
-			const ext = input.filename.includes('.')
-				? input.filename.slice(input.filename.lastIndexOf('.'))
-				: input.filename;
-			process.stderr.write(statusLine('🎨', `language: ${detected} (auto-detected from ${ext})`));
+			if (!flags.json) {
+				const ext = input.filename.includes('.')
+					? input.filename.slice(input.filename.lastIndexOf('.'))
+					: input.filename;
+				process.stderr.write(statusLine('🎨', `language: ${detected} (auto-detected from ${ext})`));
+			}
 		}
 	}
 
@@ -649,5 +798,7 @@ async function main() {
 }
 
 main().catch((err) => {
-	fail(err.message || String(err));
+	const error = err.message || String(err);
+	process.stderr.write(jsonOutput ? JSON.stringify({ error }) + '\n' : `Error: ${error}\n`);
+	process.exitCode = 1;
 });

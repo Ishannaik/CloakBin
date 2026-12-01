@@ -13,8 +13,6 @@ const BUCKETS = [
 	{ name: '1y', ms: 31_536_000_000 }
 ];
 
-const EXACT_BUCKETS = new Set(BUCKETS.map((b) => b.name));
-
 /**
  * Parse a human duration like `2h30m`, `1w2d`, `45m`.
  * Units w/d/h/m, each at most once, any order, case-insensitive.
@@ -40,32 +38,24 @@ export function parseDuration(str) {
 		total += n * MS[unit];
 	}
 
-	if (total <= 0) return null;
+	if (!Number.isFinite(total) || total <= 0) return null;
 	return total;
 }
 
 /**
- * Resolve expiry string to a free-tier bucket.
+ * Resolve expiry string to a configured bucket, falling back to built-in buckets.
  * @param {string} str
+ * @param {{name: string, ms: number}[]} [buckets] Nonempty, shortest first.
  * @returns {{ bucket: string, requestedMs: number, snapped: boolean, capped: boolean } | null}
  */
-export function resolveExpiry(str) {
+export function resolveExpiry(str, buckets = BUCKETS) {
 	if (str == null || typeof str !== 'string' || str === '') return null;
 
-	if (EXACT_BUCKETS.has(str)) {
-		const b = BUCKETS.find((x) => x.name === str);
-		return {
-			bucket: str,
-			requestedMs: b.ms,
-			snapped: false,
-			capped: false
-		};
-	}
-
-	const requestedMs = parseDuration(str);
+	// Legacy 1y is an exact bucket name, not a general-purpose duration unit.
+	const requestedMs = BUCKETS.find((b) => b.name === str)?.ms ?? parseDuration(str);
 	if (requestedMs == null) return null;
 
-	const max = BUCKETS[BUCKETS.length - 1];
+	const max = buckets[buckets.length - 1];
 	if (requestedMs > max.ms) {
 		return {
 			bucket: max.name,
@@ -75,7 +65,7 @@ export function resolveExpiry(str) {
 		};
 	}
 
-	const bucket = BUCKETS.find((b) => b.ms >= requestedMs);
+	const bucket = buckets.find((b) => b.ms >= requestedMs);
 	// always found since requestedMs <= max.ms
 	return {
 		bucket: bucket.name,
@@ -85,4 +75,4 @@ export function resolveExpiry(str) {
 	};
 }
 
-export { BUCKETS, EXACT_BUCKETS };
+export { BUCKETS };

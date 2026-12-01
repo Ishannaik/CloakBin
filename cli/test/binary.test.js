@@ -21,6 +21,11 @@ const server = http.createServer((req, res) => {
 	let body = '';
 	req.on('data', (c) => (body += c));
 	req.on('end', () => {
+		// This stub models a server without the /api/config endpoint; the CLI falls back to its built-in list.
+		if (req.method === 'GET' && req.url === '/api/config') {
+			res.writeHead(404, { 'Content-Type': 'application/json' });
+			return res.end(JSON.stringify({ error: 'Not found' }));
+		}
 		if (req.method === 'POST' && req.url === '/api/paste') {
 			const id = `id${pastes.size + 1}`;
 			pastes.set(id, JSON.parse(body));
