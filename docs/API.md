@@ -220,6 +220,47 @@ curl -X POST https://oss.cloakbin.com/api/paste/<id>/burn \
 	-d '{"access": "<base64url access proof>"}'
 ```
 
+## GET `/api/config`
+
+Public settings a client needs before it creates a paste. No authentication.
+The CLI reads it to offer only the expiry values this server accepts.
+
+### Request body
+
+There is no request body.
+
+### Response body
+
+**200 OK**
+
+```json
+{
+	"expiries": ["10m", "30m", "1h", "24h", "7d", "30d"]
+}
+```
+
+`expiries` lists every value `POST /api/paste` accepts for `expiry`, shortest
+first. The response carries `Cache-Control: public, max-age=300`.
+
+A server older than this endpoint answers 404; clients then fall back to their
+own list.
+
+### Error codes
+
+| Code | Error body                                                |
+| ---- | --------------------------------------------------------- |
+| 429  | `{"error": "Too many requests", "retryAfter": <seconds>}` |
+
+### Rate limits
+
+- 100 requests per minute (the default bucket).
+
+### curl example
+
+```bash
+curl https://oss.cloakbin.com/api/config
+```
+
 ## GET `/api/health`
 
 Health check for load balancers and container orchestrators. Verifies that the
