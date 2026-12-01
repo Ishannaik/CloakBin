@@ -168,8 +168,7 @@ export async function isInviteValid(store: AccountStore, token: string): Promise
 }
 
 export type RedeemResult =
-	| { ok: true; token: string; user: SessionUser }
-	| { ok: false; error: string };
+	{ ok: true; token: string; user: SessionUser } | { ok: false; error: string };
 
 /** Turn an invite into an account and sign the new member in. */
 export async function redeemInvite(
