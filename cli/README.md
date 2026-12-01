@@ -90,7 +90,9 @@ cloakbin get '<link>' --save ./received.secret --burn
 cloakbin get '<link>' --save ./received.secret --burn --json
 ```
 
-`--save` never prints decrypted content, including on errors. It creates the temporary file with mode **0600** before publishing it at the requested path; existing files are refused unless `--force` is given. POSIX permission bits apply on Unix; use a private directory with suitable ACLs on Windows. Normal mode prints nothing to stdout and one stderr receipt: `Saved to <file> (<N> bytes, sha256 <first 12 hex>)`. Config `burn` applies only to creation, never consent to reading.
+`--save` never prints decrypted content, including on errors. It creates the temporary file with mode **0600** before publishing it at the requested path; any existing destination, including a dangling symlink, is refused before burning unless `--force` is given. POSIX permission bits apply on Unix; use a private directory with suitable ACLs on Windows. Normal mode prints nothing to stdout and one stderr receipt: `Saved to <file> (<N> bytes, sha256 <first 12 hex>)`. Config `burn` applies only to creation, never consent to reading.
+
+Filesystems without hard links use exclusive destination creation with mode **0600**, without following symlinks. If publication fails, the CLI exits 1, keeps the completed private temporary file, and reports its recovery path on stderr (inside `error` in JSON mode), never its contents. Recover from that file rather than retrying a burned link; the requested destination may be incomplete after a write failure.
 
 `--json` emits one JSON object to stdout on success, with no status chatter:
 
@@ -100,7 +102,7 @@ cloakbin get '<link>' --save ./received.secret --burn --json
 
 JSON mode requires `--save` for `get`; it is not supported for account commands. CLI commands never prompt for passwords or burn consent. When either stdin or stdout is not a terminal, `login` behaves like `--no-browser`: it prints the verification link and code to stderr without opening a browser or prompting, then polls until approved, denied or expired. Polling uses the existing server-provided expiry deadline. `--no-browser` also keeps interactive login from opening a browser.
 
-Before each upload, the CLI discovers allowed expiry buckets with `GET /api/config` (5-second timeout). Durations snap up to the smallest allowed bucket that fits, capped at the largest. Missing, unavailable or malformed discovery falls back to `1h`, `24h`, `7d`, `30d`, `1y`. Other network calls have a 30-second timeout.
+Before each upload, the CLI discovers allowed expiry buckets with `GET /api/config` (5-second timeout, **16 KiB** response limit enforced on both declared and streamed bytes). Durations snap up to the smallest allowed bucket that fits, capped at the largest. Missing, unavailable, oversized or malformed discovery falls back to `1h`, `24h`, `7d`, `30d`, `1y`. Other network calls have a 30-second timeout.
 
 Copy into `AGENTS.md`, `CLAUDE.md`, or any agent's instructions:
 

@@ -31,6 +31,14 @@ async function fixture(config, fn) {
 		requests.push(entry);
 		if (req.url === '/api/config') {
 			if (config.disconnect) return req.socket.destroy();
+			if (config.configStream) {
+				res.on('close', () => {
+					cancelled = true;
+				});
+				res.writeHead(200, config.contentLength ? { 'Content-Length': config.contentLength } : {});
+				res.write(config.raw);
+				return;
+			}
 			if (config.streaming) {
 				res.on('close', () => {
 					cancelled = true;
@@ -167,6 +175,28 @@ for (const [name, config] of fallbacks) {
 }
 await test('non-200 response body is cancelled', () =>
 	checkCreate({ streaming: true }, '11m', '1h', (f) => assert.equal(f.cancelled(), true)));
+await test('oversized valid config falls back to built-in buckets', () =>
+	checkCreate(
+		{ raw: JSON.stringify({ expiries: names, padding: 'x'.repeat(16 * 1024) }) },
+		'11m',
+		'1h'
+	));
+await test('config exactly at the byte limit still discovers buckets', () =>
+	checkCreate({ raw: JSON.stringify({ expiries: names }).padEnd(16 * 1024) }, '11m', '30m'));
+for (const [name, config] of [
+	['declared oversized body', { contentLength: 16 * 1024 + 1, raw: '{}' }],
+	['chunked oversized body', { raw: JSON.stringify({ expiries: names }).padEnd(16 * 1024 + 1) }],
+	[
+		'multibyte oversized body',
+		{ raw: JSON.stringify({ expiries: names, padding: 'é'.repeat(9000) }) }
+	]
+]) {
+	await test(`${name} is cancelled without waiting for discovery timeout`, () =>
+		checkCreate({ ...config, configStream: true }, '11m', '1h', (f, elapsed) => {
+			assert.equal(f.cancelled(), true);
+			assert.ok(elapsed < 4000, `body limit must abort before timeout, elapsed ${elapsed}ms`);
+		}));
+}
 await test('five-second discovery timeout falls back within a bounded run', () =>
 	checkCreate({ delay: 6500 }, '11m', '1h', (_f, elapsed) => {
 		assert.ok(elapsed >= 4800 && elapsed < 7500, `elapsed ${elapsed}ms`);

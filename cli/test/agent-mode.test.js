@@ -2,7 +2,15 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	symlinkSync,
+	writeFileSync
+} from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -65,16 +73,21 @@ const server = createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const host = `http://127.0.0.1:${server.address().port}`;
 
-const run = (args, { tty = '', stderrTty = false, keepStdinOpen = false, timeout = 8000 } = {}) =>
+const run = (
+	args,
+	{ tty = '', stderrTty = false, keepStdinOpen = false, timeout = 8000, fsSetup = '' } = {}
+) =>
 	new Promise((resolve, reject) => {
 		// Observe the OS boundary without allowing a real browser to launch during a regression.
 		const setup = `
 			import childProcess from 'node:child_process';
+			import fs from 'node:fs';
 			import { syncBuiltinESMExports } from 'node:module';
 			childProcess.spawn = (command) => {
 				process.stderr.write('Unexpected subprocess: ' + command + '\\n');
 				throw new Error('Browser launch blocked by test');
 			};
+			${fsSetup}
 			syncBuiltinESMExports();
 			process.umask(0);
 			${tty ? `process.${tty}.isTTY = true;` : ''}
@@ -171,6 +184,77 @@ try {
 		assert.equal(statSync(saved).mode & 0o777, 0o600);
 	});
 
+	await test('dangling save symlink is refused before burning', async () => {
+		const saved = join(dir, 'dangling.out');
+		symlinkSync(join(dir, 'missing-target'), saved);
+		const before = burns;
+		const result = await run(['get', link('burn'), '--burn', '--save', saved]);
+		noPlaintext(result);
+		assert.equal(result.status, 1);
+		assert.equal(result.stdout, '');
+		assert.equal(burns, before, 'refused destination must not consume the paste');
+		assert.match(result.stderr, /refusing to overwrite/);
+	});
+
+	for (const code of ['EPERM', 'ENOTSUP', 'EXDEV']) {
+		await test(`${code}: save falls back to exclusive private creation after burn`, async () => {
+			const saved = join(dir, `${code}.out`);
+			const before = burns;
+			const result = await run(['get', link('burn'), '--burn', '--save', saved], {
+				fsSetup: `fs.linkSync = () => { throw Object.assign(new Error('test link failure'), { code: '${code}' }); };`
+			});
+			noPlaintext(result);
+			assert.equal(burns, before + 1);
+			assert.equal(result.status, 0, result.stderr);
+			assert.equal(result.stdout, '');
+			assert.deepEqual(readFileSync(saved), plaintext);
+			assert.equal(statSync(saved).mode & 0o777, 0o600);
+			assert.equal(
+				readdirSync(dir).some((name) => name.endsWith('.tmp')),
+				false
+			);
+		});
+	}
+
+	for (const mode of ['link', 'fallback', 'symlink-race', 'force']) {
+		await test(`${mode}: failed publication retains private recovery bytes after burn`, async () => {
+			const saved = join(dir, `failed-${mode}.out`);
+			const target = join(dir, `target-${mode}`);
+			writeFileSync(target, 'untouched');
+			const args = ['get', link('burn'), '--burn', '--save', saved, '--json'];
+			if (mode === 'force') args.push('--force');
+			const before = burns;
+			const result = await run(args, {
+				fsSetup: `
+					const open = fs.openSync;
+					fs.openSync = (path, ...args) => {
+						if (path === ${JSON.stringify(saved)} && ${mode === 'fallback'}) {
+							throw Object.assign(new Error('test destination failure'), { code: 'EACCES' });
+						}
+						return open(path, ...args);
+					};
+					fs.linkSync = () => {
+						${mode === 'symlink-race' ? `fs.symlinkSync(${JSON.stringify(target)}, ${JSON.stringify(saved)});` : ''}
+						throw Object.assign(new Error('test link failure'), { code: '${mode === 'link' ? 'EIO' : 'EPERM'}' });
+					};
+					fs.renameSync = () => { throw new Error('test rename failure'); };
+				`
+			});
+			noPlaintext(result);
+			assert.equal(burns, before + 1);
+			assert.equal(result.status, 1);
+			assert.equal(result.stdout, '');
+			const recovery = readdirSync(dir).filter((name) => name.endsWith('.tmp'));
+			assert.equal(recovery.length, 1, 'burned plaintext must remain recoverable');
+			const tmp = join(dir, recovery[0]);
+			assert.deepEqual(readFileSync(tmp), plaintext);
+			assert.equal(statSync(tmp).mode & 0o777, 0o600);
+			assert.ok(JSON.parse(result.stderr).error.includes(tmp), 'error must identify recovery file');
+			assert.equal(readFileSync(target, 'utf8'), 'untouched');
+			rmSync(tmp);
+		});
+	}
+
 	await test('save failures and wrong/missing passwords never print plaintext', async () => {
 		for (const [mode, args] of [
 			['normal', ['--save', join(dir, 'missing', 'out')]],
@@ -213,6 +297,15 @@ try {
 			const error = JSON.parse(result.stderr);
 			assert.deepEqual(Object.keys(error), ['error']);
 			assert.equal(typeof error.error, 'string');
+		}
+	});
+
+	await test('password values named --json do not enable JSON error output', async () => {
+		for (const flag of ['-p', '--password']) {
+			const result = await run(['get', flag, '--json']);
+			assert.equal(result.status, 1);
+			assert.equal(result.stdout, '');
+			assert.equal(result.stderr, 'Error: usage: cloakbin get <url-or-id>\n');
 		}
 	});
 

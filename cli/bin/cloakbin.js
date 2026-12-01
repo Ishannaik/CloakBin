@@ -5,6 +5,7 @@ import {
 	closeSync,
 	existsSync,
 	linkSync,
+	lstatSync,
 	openSync,
 	readFileSync,
 	renameSync,
@@ -54,7 +55,7 @@ const LANG_RE = /^[a-zA-Z0-9_-]{1,30}$/;
 const UA = `cloakbin-cli/${VERSION}`;
 const argv = process.argv.slice(2);
 const endOfOptions = argv.indexOf('--');
-const jsonOutput = argv
+let jsonOutput = argv
 	.slice(0, endOfOptions === -1 ? argv.length : endOfOptions)
 	.some((arg) => arg === '--json' || arg.startsWith('--json='));
 
@@ -494,7 +495,7 @@ async function getPaste(ref, flags) {
 	if (!hasPassword && !keyBase64url) {
 		fail('missing #key in URL');
 	}
-	if (flags.save && existsSync(flags.save) && !flags.force) {
+	if (flags.save && !flags.force && lstatSync(flags.save, { throwIfNoEntry: false })) {
 		fail(`refusing to overwrite ${flags.save}; use --force`);
 	}
 
@@ -528,25 +529,40 @@ async function getPaste(ref, flags) {
 	}
 
 	if (flags.save) {
-		if (existsSync(flags.save) && !flags.force) {
-			fail(`refusing to overwrite ${flags.save}; use --force`);
-		}
-		// Exclusive creation prevents following a pre-existing temp symlink. Hard-linking
-		// without --force atomically refuses a destination created during decryption.
+		// Hard links publish atomically; filesystems without them use exclusive creation.
+		// Keep the completed temp file on publication failure: a burn cannot be retried.
 		const tmp = `${flags.save}.${randomUUID()}.tmp`;
 		let fd;
 		let created = false;
+		let retained = false;
 		try {
 			fd = openSync(tmp, 'wx', 0o600);
 			created = true;
 			writeFileSync(fd, plaintext);
 			closeSync(fd);
 			fd = undefined;
-			if (flags.force) renameSync(tmp, flags.save);
-			else linkSync(tmp, flags.save);
+			try {
+				if (flags.force) renameSync(tmp, flags.save);
+				else {
+					try {
+						linkSync(tmp, flags.save);
+					} catch (err) {
+						if (!['EPERM', 'ENOTSUP', 'EXDEV'].includes(err.code)) throw err;
+						const destination = openSync(flags.save, 'wx', 0o600);
+						try {
+							writeFileSync(destination, plaintext);
+						} finally {
+							closeSync(destination);
+						}
+					}
+				}
+			} catch (err) {
+				retained = true;
+				fail(`could not save to ${flags.save}; decrypted data retained at ${tmp}: ${err.message}`);
+			}
 		} finally {
 			if (fd !== undefined) closeSync(fd);
-			if (created && existsSync(tmp)) unlinkSync(tmp);
+			if (created && !retained && existsSync(tmp)) unlinkSync(tmp);
 		}
 		const sha256 = createHash('sha256').update(plaintext).digest('hex');
 		if (flags.json) {
@@ -648,6 +664,7 @@ const ACCOUNT_COMMANDS = { login: loginCommand, whoami: whoamiCommand, logout: l
 
 async function main() {
 	const { flags, positionals } = parseArgs(argv);
+	jsonOutput = flags.json;
 
 	if (flags.help) {
 		process.stdout.write(usage());
