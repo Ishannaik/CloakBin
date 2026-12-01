@@ -98,7 +98,7 @@ cloakbin get '<link>' --save ./received.secret --burn --json
 - Get with `--save`: `{"saved":"./received.secret","bytes":123,"sha256":"<full 64 hex>"}`.
 - Errors: `{"error":"…"}` on stderr, empty stdout, exit 1.
 
-JSON mode requires `--save` for `get`; it is not supported for account commands. CLI commands never prompt for passwords or burn consent. `login` requires both stdin and stdout to be terminals and fails immediately otherwise; sign in manually beforehand if needed. `--no-browser` keeps interactive login from opening a browser.
+JSON mode requires `--save` for `get`; it is not supported for account commands. CLI commands never prompt for passwords or burn consent. When either stdin or stdout is not a terminal, `login` behaves like `--no-browser`: it prints the verification link and code to stderr without opening a browser or prompting, then polls until approved, denied or expired. Polling uses the existing server-provided expiry deadline. `--no-browser` also keeps interactive login from opening a browser.
 
 Before each upload, the CLI discovers allowed expiry buckets with `GET /api/config` (5-second timeout). Durations snap up to the smallest allowed bucket that fits, capped at the largest. Missing, unavailable or malformed discovery falls back to `1h`, `24h`, `7d`, `30d`, `1y`. Other network calls have a 30-second timeout.
 

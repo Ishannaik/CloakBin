@@ -88,7 +88,7 @@ Flags:
 Defaults: <configDir>/config.json: {"host":"https://your-server","burn":true,"expiry":"1h"}
 Config dir: CLOAKBIN_CONFIG_DIR, or XDG_CONFIG_HOME/cloakbin, or ~/.config/cloakbin.
 Windows default: %APPDATA%\\cloakbin. Config burn applies only to create.
-Login requires terminal stdin and stdout; no prompts in non-TTY runs.
+Non-TTY login prints its link and polls for approval; never opens a browser or prompts.
 Exit codes: 0 success; 1 arguments, config, network, decryption or file error.
 `;
 }
@@ -581,13 +581,13 @@ function redirectFor(login) {
 const say = (line) => process.stderr.write(line + '\n');
 
 async function loginCommand(flags) {
-	if (!process.stdin.isTTY || !process.stdout.isTTY) {
-		fail('login requires an interactive terminal on stdin and stdout; sign in manually first');
-	}
 	const token = await deviceLogin(flags.host, {
 		ua: UA,
 		say,
-		open: flags.noBrowser || !process.stderr.isTTY ? undefined : openBrowser
+		open:
+			flags.noBrowser || !process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY
+				? undefined
+				: openBrowser
 	});
 	saveToken(flags.host, token);
 	const me = await whoami(flags.host, token, UA).catch(() => null);

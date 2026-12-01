@@ -17,6 +17,8 @@ const sha256 = createHash('sha256').update(plaintext).digest('hex');
 const pastes = new Map();
 let burns = 0;
 let logins = 0;
+let polls = 0;
+const token = `test-only-${randomBytes(24).toString('hex')}`;
 let passed = 0;
 let failed = 0;
 
@@ -32,9 +34,22 @@ const server = createServer((req, res) => {
 	if (req.url === '/api/config') return send(404, {});
 	if (req.url === '/api/auth/device/code') {
 		logins++;
-		return send(200, { device_code: 'test-device', user_code: 'ABCD2345', interval: 1 });
+		polls = 0;
+		return send(200, {
+			device_code: 'test-device',
+			user_code: 'ABCD2345',
+			expires_in: 60,
+			interval: 1
+		});
 	}
-	if (req.url === '/api/auth/device/token') return send(400, { error: 'authorization_pending' });
+	if (req.url === '/api/auth/device/token') {
+		if (++polls === 1) return send(400, { error: 'authorization_pending' });
+		return send(200, { access_token: token, token_type: 'Bearer' });
+	}
+	if (req.url === '/api/cli/session') {
+		if (req.headers.authorization !== `Bearer ${token}`) return send(401, {});
+		return send(200, { email: 'agent@example.test', plan: 'free', maxPasteBytes: 512000 });
+	}
 	const parts = req.url.split('/');
 	const paste = pastes.get(parts[3]);
 	if (!paste) return send(404, { error: 'Not found' });
@@ -50,10 +65,21 @@ const server = createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const host = `http://127.0.0.1:${server.address().port}`;
 
-const run = (args, { tty = '', timeout = 8000 } = {}) =>
+const run = (args, { tty = '', stderrTty = false, keepStdinOpen = false, timeout = 8000 } = {}) =>
 	new Promise((resolve, reject) => {
-		// Emulate each mixed-TTY case without opening a terminal or browser.
-		const setup = `process.umask(0);${tty ? `process.${tty}.isTTY = true;` : ''}`;
+		// Observe the OS boundary without allowing a real browser to launch during a regression.
+		const setup = `
+			import childProcess from 'node:child_process';
+			import { syncBuiltinESMExports } from 'node:module';
+			childProcess.spawn = (command) => {
+				process.stderr.write('Unexpected subprocess: ' + command + '\\n');
+				throw new Error('Browser launch blocked by test');
+			};
+			syncBuiltinESMExports();
+			process.umask(0);
+			${tty ? `process.${tty}.isTTY = true;` : ''}
+			${stderrTty ? 'process.stderr.isTTY = true;' : ''}
+		`;
 		const child = spawn(
 			process.execPath,
 			['--import', `data:text/javascript,${encodeURIComponent(setup)}`, cli, ...args],
@@ -73,9 +99,10 @@ const run = (args, { tty = '', timeout = 8000 } = {}) =>
 		child.on('error', reject);
 		child.on('close', (status) => {
 			clearTimeout(timer);
+			child.stdin.destroy();
 			resolve({ status, stdout, stderr, timedOut });
 		});
-		child.stdin.end();
+		if (!keepStdinOpen) child.stdin.end();
 	});
 const test = async (name, fn) => {
 	try {
@@ -190,15 +217,37 @@ try {
 	});
 
 	for (const tty of ['', 'stdin', 'stdout']) {
-		await test(`non-TTY login refuses before approval polling (${tty || 'neither'} TTY)`, async () => {
+		await test(`non-TTY login polls without a browser (${tty || 'neither'} TTY)`, async () => {
 			const before = logins;
-			const result = await run(['login', '--host', host], { tty, timeout: 2000 });
-			assert.equal(result.timedOut, false, 'login blocked waiting for approval');
-			assert.equal(result.status, 1);
-			assert.match(result.stderr, /interactive terminal/);
-			assert.equal(logins, before);
+			const result = await run(['login', '--host', host], { tty, stderrTty: true });
+			assert.equal(result.timedOut, false, 'login did not finish after server approval');
+			assert.equal(result.status, 0, result.stderr);
+			assert.equal(result.stdout, '');
+			assert.match(result.stderr, /Your code: ABCD-2345/);
+			assert.ok(result.stderr.includes(`Approve it here: ${host}/device?user_code=ABCD2345\n`));
+			assert.match(result.stderr, /Signed in as agent@example\.test/);
+			assert.doesNotMatch(result.stderr, /Unexpected subprocess:/);
+			assert.equal(logins, before + 1);
+			assert.equal(polls, 2);
 		});
 	}
+
+	await test('piped login prints the link and completes without a browser or stdin input', async () => {
+		const before = logins;
+		const result = await run(['login', '--host', host], { keepStdinOpen: true });
+		console.log(`    captured piped login: ${JSON.stringify(result)}`);
+		assert.equal(result.timedOut, false, 'login waited for stdin instead of server approval');
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stdout, '');
+		assert.match(result.stderr, /Your code: ABCD-2345/);
+		assert.ok(result.stderr.includes(`Approve it here: ${host}/device?user_code=ABCD2345\n`));
+		assert.match(result.stderr, /Signed in as agent@example\.test/);
+		assert.doesNotMatch(result.stderr, /Unexpected subprocess:/);
+		assert.equal(logins, before + 1);
+		assert.equal(polls, 2);
+		const credentials = JSON.parse(readFileSync(join(dir, 'credentials.json'), 'utf8'));
+		assert.equal(credentials[host].token, token);
+	});
 } finally {
 	server.closeAllConnections();
 	await new Promise((resolve) => server.close(resolve));
