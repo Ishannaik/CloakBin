@@ -348,9 +348,12 @@
 	const currentTheme = $derived(themes[selectedTheme as keyof typeof themes].theme);
 
 	const expiryOptions = [
+		{ value: '10m', label: '10 Minutes' },
+		{ value: '30m', label: '30 Minutes' },
 		{ value: '1h', label: '1 Hour' },
 		{ value: '24h', label: '24 Hours' },
-		{ value: '7d', label: '7 Days' }
+		{ value: '7d', label: '7 Days' },
+		{ value: '30d', label: '30 Days' }
 	];
 
 	// CodeMirror extension for Ctrl+A to select only editor content

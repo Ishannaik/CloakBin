@@ -25,7 +25,7 @@ Creates a new encrypted paste.
 ```json
 {
 	"content": "string",
-	"expiry": "1h | 24h | 7d",
+	"expiry": "10m | 30m | 1h | 24h | 7d | 30d",
 	"salt": "string (optional)",
 	"burnAfterRead": "boolean (optional)",
 	"language": "string (optional)",
@@ -53,19 +53,19 @@ paste.
 
 Errors are returned as JSON objects with an `error` field:
 
-| Code | Error body                                                       |
-| ---- | ---------------------------------------------------------------- |
-| 400  | `{"error": "Invalid JSON in request body"}`                      |
-| 400  | `{"error": "Content must be a string"}`                          |
-| 400  | `{"error": "Content cannot be empty"}`                           |
-| 400  | `{"error": "Expiry must be one of: \"1h\", \"24h\", \"7d\""}`    |
-| 400  | `{"error": "burnAfterRead must be a boolean"}`                   |
-| 400  | `{"error": "authHash must be 64 lowercase hex characters"}`      |
-| 400  | `{"error": "authHash is only allowed with burnAfterRead"}`       |
-| 413  | `{"error": "Content exceeds maximum size of <max bytes> bytes"}` |
-| 429  | `{"error": "Too many requests", "retryAfter": <seconds>}`        |
-| 500  | `{"error": "<error message from result.error>"}`                 |
-| 500  | `{"error": "Internal server error"}`                             |
+| Code | Error body                                                                               |
+| ---- | ---------------------------------------------------------------------------------------- |
+| 400  | `{"error": "Invalid JSON in request body"}`                                              |
+| 400  | `{"error": "Content must be a string"}`                                                  |
+| 400  | `{"error": "Content cannot be empty"}`                                                   |
+| 400  | `{"error": "Expiry must be one of: \"10m\", \"30m\", \"1h\", \"24h\", \"7d\", \"30d\""}` |
+| 400  | `{"error": "burnAfterRead must be a boolean"}`                                           |
+| 400  | `{"error": "authHash must be 64 lowercase hex characters"}`                              |
+| 400  | `{"error": "authHash is only allowed with burnAfterRead"}`                               |
+| 413  | `{"error": "Content exceeds maximum size of <max bytes> bytes"}`                         |
+| 429  | `{"error": "Too many requests", "retryAfter": <seconds>}`                                |
+| 500  | `{"error": "<error message from result.error>"}`                                         |
+| 500  | `{"error": "Internal server error"}`                                                     |
 
 ### Rate limits
 
