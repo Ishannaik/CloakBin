@@ -4,7 +4,7 @@
  * Request body:
  * {
  *   content: string,    // encrypted ciphertext
- *   expiry: "1h" | "24h" | "7d",
+ *   expiry: "10m" | "30m" | "1h" | "24h" | "7d" | "30d",
  *   salt?: string,      // optional salt for password-protected pastes
  *   burnAfterRead?: boolean, // optional burn after read flag
  *   authHash?: string   // optional, burn pastes only: SHA-256 hex of the access proof
@@ -31,9 +31,12 @@ import { createRequiresLogin } from '$lib/server/accounts/env';
 const MAX_PASTE_BYTES = resolveMaxPasteBytes(env.MAX_PASTE_BYTES);
 
 const EXPIRY_DURATIONS = {
+	'10m': 10 * 60 * 1000, // 10 minutes in ms
+	'30m': 30 * 60 * 1000, // 30 minutes in ms
 	'1h': 60 * 60 * 1000, // 1 hour in ms
 	'24h': 24 * 60 * 60 * 1000, // 24 hours in ms
-	'7d': 7 * 24 * 60 * 60 * 1000 // 7 days in ms
+	'7d': 7 * 24 * 60 * 60 * 1000, // 7 days in ms
+	'30d': 30 * 24 * 60 * 60 * 1000 // 30 days in ms
 } as const;
 
 type ExpiryOption = keyof typeof EXPIRY_DURATIONS;
@@ -85,7 +88,10 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 
 		// Validate expiry
 		if (!expiry || !(expiry in EXPIRY_DURATIONS)) {
-			return json({ error: 'Expiry must be one of: "1h", "24h", "7d"' }, { status: 400 });
+			return json(
+				{ error: 'Expiry must be one of: "10m", "30m", "1h", "24h", "7d", "30d"' },
+				{ status: 400 }
+			);
 		}
 
 		// Calculate expiration date
