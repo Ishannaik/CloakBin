@@ -59,23 +59,76 @@ cloakbin get '<link>' --save recovered-photo.png
 
 Files are sent as raw bytes, so binary files round-trip unchanged through the CLI. The web page shows a paste as text, so open binary pastes with `cloakbin get`.
 
-Only the final URL (or decrypted plaintext for `get`) goes to stdout, so `url=$(cloakbin file.txt)` captures just the URL. Status lines and errors go to stderr; status lines lose their emoji prefix when `NO_COLOR` is set or stderr is not a terminal. The exit code is 0 on success and 1 on any error.
+Only the final URL (or decrypted plaintext for `get` without `--save`) goes to stdout. Status lines and errors go to stderr; status lines lose their emoji prefix when `NO_COLOR` is set or stderr is not a terminal. Exit codes: **0** for success (including help/version), **1** for any CLI error (arguments, configuration, network, decryption or file I/O).
 
 When uploading a real file (not stdin/`-`), the CLI auto-detects a syntax language from the extension (e.g. `.py` → `python`, `Dockerfile` → `dockerfile`). Pass `--lang` to override; stdin input sends no language unless `--lang` is set.
 
+## Using cloakbin from an AI agent (Claude Code, Codex, omp, Antigravity, any agent)
+
+No agent plugin is needed. Put defaults in `<configDir>/config.json`:
+
+```json
+{
+	"host": "https://paste.example.com",
+	"burn": true,
+	"expiry": "1h"
+}
+```
+
+`configDir` is `$CLOAKBIN_CONFIG_DIR` when set; otherwise `$XDG_CONFIG_HOME/cloakbin` or `~/.config/cloakbin` (Windows: `%APPDATA%\cloakbin`). Host precedence is `--host` > `CLOAKBIN_HOST` > config `host` > `https://cloakbin.com`. Hosts must include `http://` or `https://`. Malformed configuration is an error, even with overriding flags. Without config, create defaults remain **no burn, 7d**.
+
+```bash
+# Send a file without exposing its contents in command output.
+cloakbin ./secret.txt
+cloakbin ./secret.txt --json
+
+# Override create defaults for one command.
+cloakbin ./secret.txt --no-burn --expiry 30m
+
+# Receive into a private file; --burn explicitly consents to consuming a one-read paste.
+cloakbin get '<link>' --save ./received.secret --burn
+cloakbin get '<link>' --save ./received.secret --burn --json
+```
+
+`--save` never prints decrypted content, including on errors. It creates the temporary file with mode **0600** before publishing it at the requested path; existing files are refused unless `--force` is given. POSIX permission bits apply on Unix; use a private directory with suitable ACLs on Windows. Normal mode prints nothing to stdout and one stderr receipt: `Saved to <file> (<N> bytes, sha256 <first 12 hex>)`. Config `burn` applies only to creation, never consent to reading.
+
+`--json` emits one JSON object to stdout on success, with no status chatter:
+
+- Create: `{"url":"…","id":"…","expiresAt":"…","burn":true}` (`expiresAt` is `null` if an older server omits it).
+- Get with `--save`: `{"saved":"./received.secret","bytes":123,"sha256":"<full 64 hex>"}`.
+- Errors: `{"error":"…"}` on stderr, empty stdout, exit 1.
+
+JSON mode requires `--save` for `get`; it is not supported for account commands. CLI commands never prompt for passwords or burn consent. `login` requires both stdin and stdout to be terminals and fails immediately otherwise; sign in manually beforehand if needed. `--no-browser` keeps interactive login from opening a browser.
+
+Before each upload, the CLI discovers allowed expiry buckets with `GET /api/config` (5-second timeout). Durations snap up to the smallest allowed bucket that fits, capped at the largest. Missing, unavailable or malformed discovery falls back to `1h`, `24h`, `7d`, `30d`, `1y`. Other network calls have a 30-second timeout.
+
+Copy into `AGENTS.md`, `CLAUDE.md`, or any agent's instructions:
+
+```text
+Receive secrets only with cloakbin get '<link>' --save <file> (add --burn for one-read links).
+Never print or cat the saved file unless explicitly asked.
+Pass the saved file directly to the tool that needs it; do not read it into agent context.
+Send secrets with cloakbin <file>; use --json for machine-readable receipts.
+Treat share links as secrets too. Do not log or commit them.
+```
+
 ## Flags
 
-| Flag                              | Description                                                                                                                                                                                                                                                                                                                             |
-| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `-e, --expiry <bucket\|duration>` | Paste lifetime (default: `7d`). Exact free-tier buckets: `1h`, `24h`, `7d`, `30d`, `1y`. Or a human duration like `2h30m`, `3d`, `1w2d`, `45m` (units `w`/`d`/`h`/`m`, each at most once, any order). Durations snap **up** to the smallest bucket that fits; values over 1 year cap at `1y`. Exact custom expiry is a premium feature. |
-| `--burn`                          | Create: burn after the first read. Get: confirm reading a burn-after-read paste, which deletes it                                                                                                                                                                                                                                       |
-| `-p, --password <pw>`             | Password mode (PBKDF2); no `#key` in URL                                                                                                                                                                                                                                                                                                |
-| `--lang <language>`               | Language hint (`[a-zA-Z0-9_-]{1,30}`); auto-detected from file extension when omitted                                                                                                                                                                                                                                                   |
-| `--host <url>`                    | API base URL (default: `https://cloakbin.com`)                                                                                                                                                                                                                                                                                          |
-| `--anon`                          | Leave your login off for this command                                                                                                                                                                                                                                                                                                   |
-| `--no-browser`                    | `login`: print the link instead of opening a browser                                                                                                                                                                                                                                                                                    |
-| `-h, --help`                      | Show help                                                                                                                                                                                                                                                                                                                               |
-| `-v, --version`                   | Show version                                                                                                                                                                                                                                                                                                                            |
+| Flag                              | Description                                                                                                      |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `-e, --expiry <bucket\|duration>` | Lifetime (config default or `7d`); server-discovered buckets or `w`/`d`/`h`/`m` durations, snapped up and capped |
+| `--burn`                          | Create: burn after first read. Get: consent to reading and deleting a burn paste                                 |
+| `--no-burn`                       | Override the config's create burn default                                                                        |
+| `-p, --password <pw>`             | Password mode (PBKDF2); no key in URL                                                                            |
+| `--lang <language>`               | Language hint; auto-detected from file extension                                                                 |
+| `--host <url>`                    | Override `CLOAKBIN_HOST`, config host and public server default                                                  |
+| `--save <file>`                   | Receive into a private file without printing plaintext                                                           |
+| `--force`                         | Replace an existing `--save` file                                                                                |
+| `--json`                          | JSON create/save receipts and errors                                                                             |
+| `--anon`                          | Leave your login off for this command                                                                            |
+| `--no-browser`                    | Interactive login: print the link without opening a browser                                                      |
+| `-h, --help`                      | Show help                                                                                                        |
+| `-v, --version`                   | Show version                                                                                                     |
 
 ## Signing in
 

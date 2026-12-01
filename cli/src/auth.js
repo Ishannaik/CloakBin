@@ -198,6 +198,7 @@ async function postJson(url, body, ua) {
 		headers: { 'Content-Type': 'application/json', 'User-Agent': ua },
 		// SECURITY: a redirect would resend the body (the device code) to another server
 		redirect: 'error',
+		signal: AbortSignal.timeout(30_000),
 		body: JSON.stringify(body)
 	});
 }
@@ -300,7 +301,8 @@ export async function deviceLogin(host, { ua, say, open, wait = sleep }) {
 export async function whoami(host, token, ua) {
 	const res = await fetch(`${host}/api/cli/session`, {
 		headers: { Authorization: `Bearer ${token}`, 'User-Agent': ua },
-		redirect: 'error'
+		redirect: 'error',
+		signal: AbortSignal.timeout(30_000)
 	});
 	if (res.status === 401) return null;
 	if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -318,7 +320,8 @@ export async function serverLogout(host, token, ua) {
 	const res = await fetch(`${host}/api/cli/session`, {
 		method: 'DELETE',
 		headers: { Authorization: `Bearer ${token}`, 'User-Agent': ua },
-		redirect: 'error'
+		redirect: 'error',
+		signal: AbortSignal.timeout(30_000)
 	});
 	return res.status === 204 || res.status === 401;
 }
