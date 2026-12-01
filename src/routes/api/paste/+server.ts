@@ -41,6 +41,10 @@ const EXPIRY_DURATIONS = {
 
 type ExpiryOption = keyof typeof EXPIRY_DURATIONS;
 
+/** Own keys only: `in` would also accept inherited names such as "constructor" or "__proto__". */
+const isExpiryOption = (value: unknown): value is ExpiryOption =>
+	typeof value === 'string' && Object.hasOwn(EXPIRY_DURATIONS, value);
+
 interface CreatePasteRequest {
 	content: string;
 	expiry: ExpiryOption;
@@ -87,7 +91,7 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 		}
 
 		// Validate expiry
-		if (!expiry || !(expiry in EXPIRY_DURATIONS)) {
+		if (!isExpiryOption(expiry)) {
 			return json(
 				{ error: 'Expiry must be one of: "10m", "30m", "1h", "24h", "7d", "30d"' },
 				{ status: 400 }
