@@ -40,6 +40,8 @@
 	import { loadFontSize, saveFontSize, clampFontSize } from '$lib/fontSize';
 	// PERF: detectLanguage pulls highlight.js (~60-80KB) — dynamically imported at save time only (see below)
 	import ShortcutsModal from '$lib/components/ShortcutsModal.svelte';
+	import ShareModal from '$lib/components/ShareModal.svelte';
+	import { readShareDialogDismissed, writeShareDialogDismissed } from '$lib/utils/share-link';
 
 	let { data } = $props();
 
@@ -237,6 +239,10 @@
 	let isCreating = $state(false);
 	let encryptedPreview = $state(''); // ciphertext fed to the encrypt animation overlay
 
+	// The paste just created, while the Paste Created dialog shows its link.
+	type CreatedPaste = { path: string; url: string; hasPassword: boolean };
+	let createdPaste = $state<CreatedPaste | null>(null);
+
 	// Large paste loading state
 	let isLoadingPaste = $state(false);
 
@@ -406,6 +412,9 @@
 
 	// Global keyboard shortcuts handler
 	function handleKeydown(e: KeyboardEvent) {
+		// The Paste Created dialog handles its own keys; the page behind it must not react.
+		if (createdPaste) return;
+
 		if (e.key === 'Escape' && showSettings) {
 			showSettings = false;
 			document.getElementById('settings-button')?.focus();
@@ -508,18 +517,17 @@
 			localStorage.removeItem('cloakbin_draft');
 			content = '';
 
-			// Let the encrypt animation play its full duration before navigating away
+			// Let the encrypt animation play its full duration before showing the link
 			const MORPH_MS = 2000;
 			const remaining = MORPH_MS - (performance.now() - morphStart);
 			if (remaining > 0) await new Promise((r) => setTimeout(r, remaining));
 
-			// Redirect to view page
-			if (urlKey) {
-				// Regular paste: key in URL fragment
-				await goto(`/p/${id}#${urlKey}`);
+			// Regular paste: key in URL fragment. Password-protected: no key in URL.
+			const path = urlKey ? `/p/${id}#${urlKey}` : `/p/${id}`;
+			if (readShareDialogDismissed(localStorage)) {
+				await goto(path);
 			} else {
-				// Password-protected: no key in URL
-				await goto(`/p/${id}`);
+				createdPaste = { path, url: window.location.origin + path, hasPassword: urlKey === null };
 			}
 		} catch (error) {
 			console.error('Error creating paste:', error);
@@ -529,6 +537,17 @@
 			encryptedPreview = '';
 			morphFrame = null;
 		}
+	}
+
+	// Every way out of the Paste Created dialog opens the paste, as creating did before it.
+	async function closeShareDialog(dontShowAgain: boolean) {
+		if (!createdPaste) return;
+		const { path } = createdPaste;
+		if (dontShowAgain && !writeShareDialogDismissed(localStorage, true)) {
+			console.warn('Could not save "Don\'t show again": browser storage is unavailable');
+		}
+		createdPaste = null;
+		await goto(path);
 	}
 </script>
 
@@ -573,6 +592,7 @@
 	style="background-color:#1a1d23; height:calc(var(--app-height,100vh) - var(--banner-height,0px))"
 	role="application"
 	aria-label="Paste editor with drag and drop support"
+	inert={createdPaste !== null}
 	ondragenter={handleDragEnter}
 	ondragleave={handleDragLeave}
 	ondragover={handleDragOver}
@@ -961,7 +981,11 @@
 	{/if}
 </div>
 
-<ShortcutsModal bind:open={showShortcuts} page="home" />
+<!-- Its own Ctrl+/ listener must not open it over the Paste Created dialog -->
+<ShortcutsModal
+	bind:open={() => showShortcuts, (open) => (showShortcuts = open && createdPaste === null)}
+	page="home"
+/>
 
 <ImportModal
 	bind:open={showImportModal}
@@ -971,3 +995,12 @@
 		selectedLanguage = language && isPickerLanguage(language) ? language : 'auto';
 	}}
 />
+
+{#if createdPaste}
+	<ShareModal
+		open
+		url={createdPaste.url}
+		hasPassword={createdPaste.hasPassword}
+		onClose={closeShareDialog}
+	/>
+{/if}
