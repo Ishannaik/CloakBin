@@ -68,6 +68,8 @@
 	let content = $state('');
 	// While the encrypt animation runs the editor shows its frames instead of content.
 	// content keeps the user's text, so autosave, the API and a failed create never see a frame.
+	// An edit made during the animation lands in morphFrame: dropping it would leave the editor
+	// component believing it already shows its value, so it would not redraw content afterwards.
 	let morphFrame = $state<string | null>(null);
 	let editorText = $derived(morphFrame ?? content);
 	let fontSize = $state(loadFontSize());
@@ -772,6 +774,7 @@
 				() => editorText,
 				(text: string) => {
 					if (morphFrame === null) content = text;
+					else morphFrame = text;
 				}
 			}
 			lang={languageExtension}
