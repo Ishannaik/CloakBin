@@ -6,7 +6,8 @@
 	import EncryptionOverlay from '$lib/components/EncryptionOverlay.svelte';
 	import ImportModal from '$lib/components/ImportModal.svelte';
 	import { oneDark } from '@codemirror/theme-one-dark';
-	import { EditorView, keymap } from '@codemirror/view';
+	import { EditorView, keymap, ViewPlugin } from '@codemirror/view';
+	import type { Text } from '@codemirror/state';
 	import type { LanguageSupport } from '@codemirror/language';
 	import { loadLanguageExtension } from '$lib/utils/codemirror';
 	import {
@@ -79,6 +80,10 @@
 	// component believing it already shows its value, so it would not redraw content afterwards.
 	let morphFrame = $state<string | null>(null);
 	let editorText = $derived(morphFrame ?? content);
+	let editor: ReturnType<typeof LazyCodeMirror> | undefined;
+	// Whether the editor shows any non-blank text, kept by textPresence; null until the editor loads.
+	let editorHasText = $state<boolean | null>(null);
+	let canCreate = $derived(editorHasText ?? content.trim() !== '');
 	let fontSize = $state(loadFontSize());
 	let expiry = $state('1h');
 	let selectedTheme = $state('oneDark');
@@ -415,6 +420,24 @@
 		}
 	});
 
+	// Stops at the first non-blank chunk, so the check stays cheap while typing in large documents.
+	const docHasText = (doc: Text): boolean => {
+		for (const chunk of doc.iter()) if (/\S/.test(chunk)) return true;
+		return false;
+	};
+
+	// The Create button follows the editor at once; content catches up only after its debounce.
+	// A view plugin rather than an update listener: loading new content swaps the editor state
+	// without a transaction, and plugins are rebuilt then.
+	const textPresence = ViewPlugin.define((view) => {
+		editorHasText = docHasText(view.state.doc);
+		return {
+			update(update) {
+				if (update.docChanged) editorHasText = docHasText(update.state.doc);
+			}
+		};
+	});
+
 	// Global keyboard shortcuts handler
 	function handleKeydown(e: KeyboardEvent) {
 		// The Paste Created dialog handles its own keys; the page behind it must not react.
@@ -442,7 +465,7 @@
 		// Ctrl+S - Create paste
 		if (isMod && e.key.toLowerCase() === 's') {
 			e.preventDefault();
-			if (content.trim() && !isCreating) {
+			if (!isCreating) {
 				createPaste();
 			}
 			return;
@@ -457,8 +480,15 @@
 	}
 
 	async function createPaste() {
-		if (!content.trim()) return;
+		// content catches up with the editor only after its debounce. Take the text the editor
+		// shows now, so the keystrokes just before Ctrl+S or a click on Create are not left out.
+		const shown = editor?.currentText() ?? content;
+		// The editor reads lines back joined with \n. When only line endings differ the text is
+		// unedited (an imported CRLF file, say), so keep content and paste it byte-for-byte.
+		const text = shown === content.replace(/\r\n?/g, '\n') ? content : shown;
+		if (!text.trim()) return;
 		if (usePassword && !password.trim()) return;
+		content = text;
 		isCreating = true;
 
 		try {
@@ -809,6 +839,7 @@
 	<!-- Editor -->
 	<div class="flex-1 min-h-0 overflow-auto relative">
 		<LazyCodeMirror
+			bind:this={editor}
 			bind:value={
 				() => editorText,
 				(text: string) => {
@@ -818,7 +849,7 @@
 			}
 			lang={languageExtension}
 			theme={currentTheme}
-			extensions={[EditorView.lineWrapping, largePasteHandler, selectAllExtension]}
+			extensions={[EditorView.lineWrapping, largePasteHandler, selectAllExtension, textPresence]}
 			styles={{
 				'&': {
 					height: '100%',
@@ -906,7 +937,7 @@
 		<!-- Primary: Create -->
 		<button
 			onclick={createPaste}
-			disabled={!content.trim() || isCreating || (usePassword && !password.trim())}
+			disabled={!canCreate || isCreating || (usePassword && !password.trim())}
 			title="{mod}+S"
 			class="px-4 sm:px-6 py-2 bg-teal-500 text-zinc-900 rounded font-medium transition-all duration-150 hover:bg-teal-400 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
 		>
