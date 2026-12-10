@@ -14,6 +14,7 @@ You need [`flyctl`](https://fly.io/docs/flyctl/install/) (signed in with `fly au
 | `ORIGIN`                   | yes            | `[env]`           | Public URL, e.g. `https://my-cloakbin.fly.dev`. Admin login is rejected if it does not match. |
 | `MAX_PASTE_BYTES`          | no             | `[env]`           | Default 10 MiB. Read the note below before raising it.                                        |
 | `CREATE_REQUIRES_LOGIN`    | no             | `[env]`           | `true` lets only signed-in members create pastes                                              |
+| `RATE_LIMIT_*`             | no             | `[env]`           | Per-IP request limits; see [Rate limits](../README.md#rate-limits)                            |
 
 The image already sets `PORT=3000`, `HOST=0.0.0.0` and `BODY_SIZE_LIMIT=12M`. See `.env.example` for the full list.
 

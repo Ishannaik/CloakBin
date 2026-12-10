@@ -3,6 +3,10 @@
 This document describes the HTTP API endpoints for creating, retrieving, and
 burning encrypted pastes.
 
+Rate limits below are per client IP and are the defaults. A self-hosted instance
+can change them with the `RATE_LIMIT_*` variables named in each section (see
+[Rate limits](../README.md#rate-limits) in the README).
+
 ## Encryption
 
 The server stores and returns ciphertext for pastes without receiving the
@@ -69,7 +73,7 @@ Errors are returned as JSON objects with an `error` field:
 
 ### Rate limits
 
-- 10 requests per minute.
+- 10 requests per minute by default (`RATE_LIMIT_CREATE_PER_MIN`).
 
 ### curl example
 
@@ -129,7 +133,7 @@ Errors are returned as JSON objects with an `error` field:
 
 ### Rate limits
 
-- 60 requests per minute.
+- 60 requests per minute by default (`RATE_LIMIT_READ_PER_MIN`).
 
 ### curl example
 
@@ -210,7 +214,7 @@ Errors are returned as JSON objects with an `error` field:
 
 ### Rate limits
 
-- 60 requests per minute (same bucket as paste reads).
+- 60 requests per minute by default (same bucket as paste reads, `RATE_LIMIT_READ_PER_MIN`).
 
 ### curl example
 
@@ -253,7 +257,7 @@ own list.
 
 ### Rate limits
 
-- 100 requests per minute (the default bucket).
+- 100 requests per minute by default (the default bucket, `RATE_LIMIT_DEFAULT_PER_MIN`).
 
 ### curl example
 

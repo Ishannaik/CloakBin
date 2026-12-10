@@ -23,6 +23,12 @@ services:
       MAX_PASTE_BYTES: ${MAX_PASTE_BYTES:-10485760}
       # true: only signed-in members (invited from /admin/users) can create pastes.
       CREATE_REQUIRES_LOGIN: ${CREATE_REQUIRES_LOGIN:-false}
+      # Per-IP rate limits (requests per window). See .env.example; raising the sign-in
+      # limit makes password guessing faster and is not recommended.
+      RATE_LIMIT_CREATE_PER_MIN: ${RATE_LIMIT_CREATE_PER_MIN:-10}
+      RATE_LIMIT_READ_PER_MIN: ${RATE_LIMIT_READ_PER_MIN:-60}
+      RATE_LIMIT_DEFAULT_PER_MIN: ${RATE_LIMIT_DEFAULT_PER_MIN:-100}
+      RATE_LIMIT_LOGIN_PER_15MIN: ${RATE_LIMIT_LOGIN_PER_15MIN:-10}
       # Largest request the server accepts. Keep it above MAX_PASTE_BYTES plus JSON overhead.
       BODY_SIZE_LIMIT: ${BODY_SIZE_LIMIT:-12M}
     depends_on:
