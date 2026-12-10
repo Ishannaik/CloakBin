@@ -41,3 +41,7 @@ auditConfig:
     # repo's own globs. Remove when a type-coverage update pulls minimatch >= 11.0.1.
     # https://github.com/advisories/GHSA-g3hv-75wg-m249: DoS via glob pattern amplification.
     - GHSA-g3hv-75wg-m249
+    # https://github.com/advisories/GHSA-c859-jr93-m5j4: minimatch.escape() output can match more or
+    # less than its input. type-coverage-core only calls minimatch(file, glob) on the repo's own
+    # --ignore-files glob and never escape(); it allows minimatch 6-10 only, fixed in 11.0.8.
+    - GHSA-c859-jr93-m5j4
