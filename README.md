@@ -251,7 +251,9 @@ Each client IP gets these limits. Set a variable to change one; unset or empty k
 
 Each value must be a whole number from 1 to 100000. Anything else (`0`, `-5`, `1.5`, `lots`) stops the server at startup with an error that names the variable. The windows cannot be changed.
 
-A private instance, for example one reachable only over a VPN or tailnet, can safely raise the create, read and default limits. Raising `RATE_LIMIT_LOGIN_PER_15MIN` is not recommended: it is what slows password guessing from one address, and the only limit on guessing the admin password. Member sign-in also has a lockout of 10 failures per username per 15 minutes, which this variable does not change.
+The limits only hold behind a reverse proxy you trust, with the app port not reachable directly. CloakBin takes the client IP from the first address in `X-Forwarded-For`, then `CF-Connecting-IP`, then `X-Real-IP`, and only then from the connection itself. A client that can reach the app port directly can send these headers itself, with a new address on every request, and get a fresh counter each time. That includes the sign-in limit. Compose binds the port to `127.0.0.1` for this reason. Configure the proxy to replace `X-Forwarded-For` with the address the connection came from, not to append to it; with nginx, for example, use `proxy_set_header X-Forwarded-For $remote_addr;` rather than `$proxy_add_x_forwarded_for`.
+
+Higher create, read and default limits are meant for trusted or private setups, such as an instance reachable only over a VPN or tailnet. They still let one client use more CPU, memory and storage, so size them to what your server can handle. Raising `RATE_LIMIT_LOGIN_PER_15MIN` is not recommended: it is what slows password guessing from one address, and the only limit on guessing the admin password. Member sign-in also has a lockout of 10 failures per username per 15 minutes, which this variable does not change.
 
 The counters live in server memory: a restart clears them, and each server process keeps its own.
 
