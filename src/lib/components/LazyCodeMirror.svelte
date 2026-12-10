@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import type { Extension } from '@codemirror/state';
 	import type { LanguageSupport } from '@codemirror/language';
+	import type { EditorView as CodeMirrorView } from '@codemirror/view';
 
 	// Props matching svelte-codemirror-editor
 	let {
@@ -28,6 +29,15 @@
 	let CodeMirrorComponent: typeof import('svelte-codemirror-editor').default | null = $state(null);
 	let ariaLabelExtension: Extension | null = $state(null);
 	let isLoading = $state(true);
+	let view: CodeMirrorView | null = null;
+
+	/**
+	 * The text the editor shows right now. value can lag behind it: the editor reports edits
+	 * through value only after a 300 ms debounce, which keeps typing in large documents fast.
+	 */
+	export function currentText(): string {
+		return view?.state.doc.toString() ?? value;
+	}
 
 	onMount(async () => {
 		// Small delay so first paint happens with the skeleton
@@ -74,5 +84,6 @@
 		extensions={[...extensions, ...(ariaLabelExtension ? [ariaLabelExtension] : [])]}
 		{styles}
 		{placeholder}
+		onready={(editorView) => (view = editorView)}
 	/>
 {/if}

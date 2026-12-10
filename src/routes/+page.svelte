@@ -79,6 +79,7 @@
 	// component believing it already shows its value, so it would not redraw content afterwards.
 	let morphFrame = $state<string | null>(null);
 	let editorText = $derived(morphFrame ?? content);
+	let editor: ReturnType<typeof LazyCodeMirror> | undefined;
 	let fontSize = $state(loadFontSize());
 	let expiry = $state('1h');
 	let selectedTheme = $state('oneDark');
@@ -442,7 +443,7 @@
 		// Ctrl+S - Create paste
 		if (isMod && e.key.toLowerCase() === 's') {
 			e.preventDefault();
-			if (content.trim() && !isCreating) {
+			if (!isCreating) {
 				createPaste();
 			}
 			return;
@@ -457,8 +458,12 @@
 	}
 
 	async function createPaste() {
-		if (!content.trim()) return;
+		// content catches up with the editor only after its debounce. Take the text the editor
+		// shows now, so the keystrokes just before Ctrl+S or a click on Create are not left out.
+		const text = editor?.currentText() ?? content;
+		if (!text.trim()) return;
 		if (usePassword && !password.trim()) return;
+		content = text;
 		isCreating = true;
 
 		try {
@@ -809,6 +814,7 @@
 	<!-- Editor -->
 	<div class="flex-1 min-h-0 overflow-auto relative">
 		<LazyCodeMirror
+			bind:this={editor}
 			bind:value={
 				() => editorText,
 				(text: string) => {
