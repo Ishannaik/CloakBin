@@ -212,6 +212,7 @@ docker run -p 127.0.0.1:3000:3000 \
 | `ORIGIN`                   | yes            | Public URL, e.g. `https://paste.example.com`. Admin login is rejected if it does not match the browser's address.                   |
 | `MAX_PASTE_BYTES`          | no             | Default 10 MiB                                                                                                                      |
 | `CREATE_REQUIRES_LOGIN`    | no             | `true` lets only signed-in members create pastes. Default `false`. See [Members-only paste creation](#members-only-paste-creation). |
+| `RATE_LIMIT_*`             | no             | Per-IP request limits. See [Rate limits](#rate-limits).                                                                             |
 | `PORT`                     | no             | Host port for Compose, default `3000`                                                                                               |
 | `BIND_ADDRESS`             | no             | Host interface for Compose, default `127.0.0.1`. Set `0.0.0.0` only if nothing else should sit in front.                            |
 | `BODY_SIZE_LIMIT`          | no             | Largest request accepted, default `12M`. Raise it if you raise `MAX_PASTE_BYTES`.                                                   |
@@ -236,6 +237,23 @@ and restart. Then:
 - Deleting a member in **Admin > Users** signs them out at once. Their pastes stay until they expire.
 
 Members sign in at `/login`. Passwords are hashed with scrypt, sessions last 30 days, and sign-in is rate-limited per IP and per username. The command-line uploader does not support member sign-in yet, so it cannot create pastes on a members-only instance.
+
+### Rate limits
+
+Each client IP gets these limits. Set a variable to change one; unset or empty keeps the default.
+
+| Variable                     | Default | Window     | Applies to                                              |
+| ---------------------------- | ------- | ---------- | ------------------------------------------------------- |
+| `RATE_LIMIT_CREATE_PER_MIN`  | `10`    | 1 minute   | Creating pastes (`POST /api/paste`)                     |
+| `RATE_LIMIT_READ_PER_MIN`    | `60`    | 1 minute   | Reading and burning pastes (`/api/paste/<id>`)          |
+| `RATE_LIMIT_LOGIN_PER_15MIN` | `10`    | 15 minutes | Sign-in forms: `/login`, `/admin/login`, invite sign-up |
+| `RATE_LIMIT_DEFAULT_PER_MIN` | `100`   | 1 minute   | Every other request except `/api/health`                |
+
+Each value must be a whole number from 1 to 100000. Anything else (`0`, `-5`, `1.5`, `lots`) stops the server at startup with an error that names the variable. The windows cannot be changed.
+
+A private instance, for example one reachable only over a VPN or tailnet, can safely raise the create, read and default limits. Raising `RATE_LIMIT_LOGIN_PER_15MIN` is not recommended: it is what slows password guessing from one address, and the only limit on guessing the admin password. Member sign-in also has a lockout of 10 failures per username per 15 minutes, which this variable does not change.
+
+The counters live in server memory: a restart clears them, and each server process keeps its own.
 
 ### Health Check
 

@@ -6,13 +6,17 @@
 import type { Handle } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
 import { verifyAdminSession } from '$lib/server/admin-auth';
-import { RATE_LIMITS, resolveRateLimitType } from '$lib/server/rateLimit';
+import { resolveRateLimitType } from '$lib/server/rateLimit';
+import { resolveRateLimits } from '$lib/server/rateLimitConfig';
 import { accounts } from '$lib/db/accounts';
 import { resolveSession, SESSION_COOKIE } from '$lib/server/accounts/service';
 import { createRequiresLogin } from '$lib/server/accounts/env';
 
 // Fail at startup, not on the first paste, when CREATE_REQUIRES_LOGIN has a typo.
 createRequiresLogin();
+
+// Read once at startup so an invalid RATE_LIMIT_* value stops the server before it serves anything.
+const rateLimits = resolveRateLimits(env);
 
 // ============================================
 // RATE LIMITING (In-Memory)
@@ -162,7 +166,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 
 		// Determine which rate limit to apply
 		const limitType = resolveRateLimitType(method, path);
-		const limit = RATE_LIMITS[limitType];
+		const limit = rateLimits[limitType];
 
 		// Check rate limit
 		const { limited, resetIn } = isRateLimited(`${ip}:${limitType}`, limit);

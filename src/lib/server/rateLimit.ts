@@ -1,3 +1,7 @@
+/**
+ * Built-in limits. The request counts are defaults that RATE_LIMIT_* variables can
+ * override (see rateLimitConfig.ts); the windows are fixed.
+ */
 export const RATE_LIMITS = {
 	createPaste: { requests: 10, windowMs: 60 * 1000 }, // 10 pastes per minute
 	readPaste: { requests: 60, windowMs: 60 * 1000 }, // 60 reads per minute
