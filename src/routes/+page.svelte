@@ -66,6 +66,12 @@
 	const mod = isMac ? '⌘' : 'Ctrl';
 
 	let content = $state('');
+	// While the encrypt animation runs the editor shows its frames instead of content.
+	// content keeps the user's text, so autosave, the API and a failed create never see a frame.
+	// An edit made during the animation lands in morphFrame: dropping it would leave the editor
+	// component believing it already shows its value, so it would not redraw content afterwards.
+	let morphFrame = $state<string | null>(null);
+	let editorText = $derived(morphFrame ?? content);
 	let fontSize = $state(loadFontSize());
 	let expiry = $state('1h');
 	let selectedTheme = $state('oneDark');
@@ -119,7 +125,7 @@
 	}
 
 	const MAX_CONTENT_BYTES = 10 * 1024 * 1024;
-	let contentBytes = $derived(new Blob([content]).size);
+	let contentBytes = $derived(new Blob([editorText]).size);
 	let contentLabel = $derived(formatBytes(contentBytes));
 	let sizeTone = $derived(
 		contentBytes >= MAX_CONTENT_BYTES * 0.8
@@ -497,14 +503,15 @@
 			// Handle response
 			const { id } = await res.json();
 
-			// Clear draft on successful create
+			// Clear draft and content on successful create, so the back button shows an empty
+			// editor. The editor keeps showing the animation through morphFrame.
 			localStorage.removeItem('cloakbin_draft');
+			content = '';
 
 			// Let the encrypt animation play its full duration before navigating away
 			const MORPH_MS = 2000;
 			const remaining = MORPH_MS - (performance.now() - morphStart);
 			if (remaining > 0) await new Promise((r) => setTimeout(r, remaining));
-			content = ''; // Clear content so back button shows empty editor
 
 			// Redirect to view page
 			if (urlKey) {
@@ -520,6 +527,7 @@
 		} finally {
 			isCreating = false;
 			encryptedPreview = '';
+			morphFrame = null;
 		}
 	}
 </script>
@@ -762,7 +770,13 @@
 	<!-- Editor -->
 	<div class="flex-1 min-h-0 overflow-auto relative">
 		<LazyCodeMirror
-			bind:value={content}
+			bind:value={
+				() => editorText,
+				(text: string) => {
+					if (morphFrame === null) content = text;
+					else morphFrame = text;
+				}
+			}
 			lang={languageExtension}
 			theme={currentTheme}
 			extensions={[EditorView.lineWrapping, largePasteHandler, selectAllExtension]}
@@ -783,7 +797,7 @@
 			sourceText={content}
 			encryptedText={encryptedPreview}
 			onFrame={(text) => {
-				content = text;
+				morphFrame = text;
 			}}
 		/>
 	</div>
