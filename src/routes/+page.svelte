@@ -28,6 +28,7 @@
 		LogOut
 	} from 'lucide-svelte';
 	import { goto, afterNavigate } from '$app/navigation';
+	import { page } from '$app/stores';
 	import { onMount, onDestroy, tick } from 'svelte';
 	import {
 		generateKey,
@@ -41,7 +42,11 @@
 	// PERF: detectLanguage pulls highlight.js (~60-80KB) — dynamically imported at save time only (see below)
 	import ShortcutsModal from '$lib/components/ShortcutsModal.svelte';
 	import ShareModal from '$lib/components/ShareModal.svelte';
-	import { readShareDialogDismissed, writeShareDialogDismissed } from '$lib/utils/share-link';
+	import {
+		browserStorage,
+		readShareDialogDismissed,
+		writeShareDialogDismissed
+	} from '$lib/utils/share-link';
 
 	let { data } = $props();
 
@@ -413,7 +418,11 @@
 	// Global keyboard shortcuts handler
 	function handleKeydown(e: KeyboardEvent) {
 		// The Paste Created dialog handles its own keys; the page behind it must not react.
-		if (createdPaste) return;
+		if (createdPaste) {
+			// Ctrl+S would otherwise open the browser's Save Page dialog over it.
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') e.preventDefault();
+			return;
+		}
 
 		if (e.key === 'Escape' && showSettings) {
 			showSettings = false;
@@ -524,7 +533,7 @@
 
 			// Regular paste: key in URL fragment. Password-protected: no key in URL.
 			const path = urlKey ? `/p/${id}#${urlKey}` : `/p/${id}`;
-			if (readShareDialogDismissed(localStorage)) {
+			if (readShareDialogDismissed(browserStorage())) {
 				await goto(path);
 			} else {
 				createdPaste = { path, url: window.location.origin + path, hasPassword: urlKey === null };
@@ -541,13 +550,23 @@
 
 	// Every way out of the Paste Created dialog opens the paste, as creating did before it.
 	async function closeShareDialog(dontShowAgain: boolean) {
-		if (!createdPaste) return;
-		const { path } = createdPaste;
-		if (dontShowAgain && !writeShareDialogDismissed(localStorage, true)) {
+		const closed = createdPaste;
+		if (!closed) return;
+		if (dontShowAgain && !writeShareDialogDismissed(browserStorage(), true)) {
 			console.warn('Could not save "Don\'t show again": browser storage is unavailable');
 		}
 		createdPaste = null;
-		await goto(path);
+		try {
+			await goto(closed.path);
+		} catch (error) {
+			console.error('Error opening paste:', error);
+		}
+		// goto rejects on some failures, and resolves without navigating when another navigation
+		// cancels or overtakes it. Still on this page means the paste did not open; the dialog
+		// holds the only copy of the #key, so bring it back rather than lose the link.
+		if ($page.route.id !== '/') return;
+		createdPaste = closed;
+		alert("Couldn't open the paste. Copy its link from the dialog before you leave.");
 	}
 </script>
 

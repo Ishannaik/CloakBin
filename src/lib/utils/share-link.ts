@@ -18,13 +18,23 @@ export type WebShare = {
 export type CopyResult = 'copied' | 'failed';
 export type ShareResult = 'shared' | 'cancelled' | 'failed';
 
+// URL.canParse would read better, but Safari only has it from 17.
+const parseUrl = (url: string): URL | null => {
+	try {
+		return new URL(url, RELATIVE_BASE);
+	} catch {
+		return null;
+	}
+};
+
 /**
  * The paste id in a share link (".../p/<id>", with or without "#key"), or 'paste' when the
  * link is not a paste link.
  */
 export const pasteIdFromUrl = (url: string): string => {
-	if (!URL.canParse(url, RELATIVE_BASE)) return FALLBACK_ID;
-	const segments = new URL(url, RELATIVE_BASE).pathname.split('/').filter(Boolean);
+	const parsed = parseUrl(url);
+	if (!parsed) return FALLBACK_ID;
+	const segments = parsed.pathname.split('/').filter(Boolean);
 	const id = segments.at(-1);
 	if (segments.at(-2) !== 'p' || id === undefined || !PASTE_ID.test(id)) return FALLBACK_ID;
 	return id;
@@ -32,6 +42,20 @@ export const pasteIdFromUrl = (url: string): string => {
 
 /** File name for the "Save" download of a share link. */
 export const linkFileName = (url: string): string => `cloakbin-paste-${pasteIdFromUrl(url)}.txt`;
+
+/**
+ * window.localStorage, or null when there is none or reading it throws (some privacy modes
+ * block storage, and then the getter itself throws).
+ */
+export const browserStorage = (
+	read: () => PreferenceStorage | null | undefined = () => globalThis.localStorage
+): PreferenceStorage | null => {
+	try {
+		return read() ?? null;
+	} catch {
+		return null;
+	}
+};
 
 /**
  * Whether the user ticked "Don't show again". Storage can be missing or throw (private mode,
