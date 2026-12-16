@@ -5,6 +5,11 @@ const MS = {
 	m: 60 * 1000
 };
 
+/**
+ * Built-in fallback expiry buckets for older or unreachable servers (including legacy 1y).
+ * At runtime the CLI discovers the server's canonical buckets from `GET /api/config`
+ * (defined in `src/lib/expiry.ts` in the web app).
+ */
 const BUCKETS = [
 	{ name: '1h', ms: 3_600_000 },
 	{ name: '24h', ms: 86_400_000 },

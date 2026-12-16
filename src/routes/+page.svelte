@@ -15,6 +15,7 @@
 		LANGUAGE_PICKER_OPTIONS,
 		isPickerLanguage
 	} from '$lib/languages';
+	import { EXPIRY_SELECT_OPTIONS, isExpiryOption, type ExpiryOption } from '$lib/expiry';
 	import { dracula, cobalt, coolGlow, amy, bespin, espresso, noctisLilac } from 'thememirror';
 	import { spring } from 'svelte/motion';
 	import {
@@ -85,7 +86,7 @@
 	let editorHasText = $state<boolean | null>(null);
 	let canCreate = $derived(editorHasText ?? content.trim() !== '');
 	let fontSize = $state(loadFontSize());
-	let expiry = $state('1h');
+	let expiry = $state<ExpiryOption>('1h');
 	let selectedTheme = $state('oneDark');
 
 	// Persist theme to localStorage when it changes
@@ -190,9 +191,8 @@
 			burnAfterRead = true;
 		}
 		const expiryParam = params.get('expiry');
-		const expiryValue = expiryOptions.find((option) => option.value === expiryParam)?.value;
-		if (expiryValue) {
-			expiry = expiryValue;
+		if (isExpiryOption(expiryParam)) {
+			expiry = expiryParam;
 		}
 
 		// Restore draft from localStorage
@@ -368,15 +368,6 @@
 	};
 
 	const currentTheme = $derived(themes[selectedTheme as keyof typeof themes].theme);
-
-	const expiryOptions = [
-		{ value: '10m', label: '10 Minutes' },
-		{ value: '30m', label: '30 Minutes' },
-		{ value: '1h', label: '1 Hour' },
-		{ value: '24h', label: '24 Hours' },
-		{ value: '7d', label: '7 Days' },
-		{ value: '30d', label: '30 Days' }
-	];
 
 	// CodeMirror extension for Ctrl+A to select only editor content
 	const selectAllExtension = keymap.of([
@@ -877,7 +868,7 @@
 		class="flex flex-wrap items-center justify-center gap-2 sm:gap-4 px-4 py-3 sm:py-4 border-t border-zinc-800"
 	>
 		<span class="text-xs font-mono {sizeTone}" aria-label="Content size">{contentLabel}</span>
-		<ExpirySelect bind:value={expiry} options={expiryOptions} />
+		<ExpirySelect bind:value={expiry} options={EXPIRY_SELECT_OPTIONS} />
 		<!-- Password toggle -->
 		<label class="flex items-center gap-1.5 cursor-pointer">
 			<input

@@ -4,7 +4,7 @@ import { GET } from './+server';
 import type { RequestEvent } from './$types';
 import { POST } from '../paste/+server';
 import type { RequestEvent as PasteRequestEvent } from '../paste/$types';
-import { EXPIRY_DURATIONS } from '$lib/server/expiry';
+import { EXPIRY_DURATIONS } from '$lib/expiry';
 
 /** A complete RequestEvent for the config route; the handler reads none of it. */
 function configEvent(): RequestEvent {

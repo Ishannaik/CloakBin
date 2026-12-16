@@ -6,7 +6,7 @@
 
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { EXPIRY_OPTIONS } from '$lib/server/expiry';
+import { EXPIRY_OPTIONS } from '$lib/expiry';
 
 export const GET: RequestHandler = () =>
 	json({ expiries: EXPIRY_OPTIONS }, { headers: { 'Cache-Control': 'public, max-age=300' } });

@@ -26,12 +26,7 @@ import { resolveMaxPasteBytes, utf8ByteLength } from '$lib/server/maxPasteBytes'
 import { validateBurnAfterRead } from '$lib/server/burnAfterRead';
 import { canCreatePaste } from '$lib/server/accounts/config';
 import { createRequiresLogin } from '$lib/server/accounts/env';
-import {
-	EXPIRY_DURATIONS,
-	EXPIRY_OPTIONS,
-	isExpiryOption,
-	type ExpiryOption
-} from '$lib/server/expiry';
+import { EXPIRY_DURATIONS, EXPIRY_OPTIONS, isExpiryOption, type ExpiryOption } from '$lib/expiry';
 
 /** Max UTF-8 bytes for paste content; override with MAX_PASTE_BYTES (default 10 MiB). */
 const MAX_PASTE_BYTES = resolveMaxPasteBytes(env.MAX_PASTE_BYTES);

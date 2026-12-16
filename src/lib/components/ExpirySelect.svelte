@@ -7,7 +7,7 @@
 		options
 	}: {
 		value?: string;
-		options: { value: string; label: string }[];
+		options: readonly { value: string; label: string }[];
 	} = $props();
 
 	let open = $state(false);
