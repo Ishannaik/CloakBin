@@ -7,9 +7,10 @@ import { env } from '$env/dynamic/private';
 import type { DatabaseAdapter } from './types';
 import { MemoryAdapter } from './adapters/memory';
 import { MongoDBAdapter } from './adapters/mongodb';
+import { TursoAdapter } from './adapters/turso';
 
 // Supported database types
-type DBType = 'memory' | 'mongodb';
+type DBType = 'memory' | 'mongodb' | 'turso';
 
 function getAdapter(): DatabaseAdapter {
 	const dbType = env.DB_TYPE as DBType | undefined;
@@ -20,7 +21,8 @@ function getAdapter(): DatabaseAdapter {
 			'DB_TYPE environment variable is required.\n' +
 				'Options:\n' +
 				'  DB_TYPE=memory    - In-memory (dev only, data lost on restart)\n' +
-				'  DB_TYPE=mongodb   - MongoDB (requires MONGODB_URI)\n'
+				'  DB_TYPE=mongodb   - MongoDB (requires MONGODB_URI)\n' +
+				'  DB_TYPE=turso     - Turso/libSQL (requires TURSO_URL or TURSO_DATABASE_URL)\n'
 		);
 	}
 
@@ -35,8 +37,16 @@ function getAdapter(): DatabaseAdapter {
 			}
 			return new MongoDBAdapter();
 
+		case 'turso': {
+			const url = env.TURSO_URL ?? env.TURSO_DATABASE_URL;
+			if (!url) {
+				throw new Error('TURSO_URL (or TURSO_DATABASE_URL) is required when DB_TYPE=turso');
+			}
+			return new TursoAdapter({ url, authToken: env.TURSO_AUTH_TOKEN });
+		}
+
 		default:
-			throw new Error(`Unknown DB_TYPE: ${dbType}. Use 'memory' or 'mongodb'`);
+			throw new Error(`Unknown DB_TYPE: ${dbType}. Use 'memory', 'mongodb', or 'turso'`);
 	}
 }
 
