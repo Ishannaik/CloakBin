@@ -179,6 +179,7 @@ CloakBin is open source. Deploy your own instance:
 4. Configure environment variables
 
 Deploying to Fly.io? See **[docs/deploy-fly.md](docs/deploy-fly.md)**.
+Deploying to Railway? See **[docs/deploy-railway.md](docs/deploy-railway.md)**.
 
 ### Docker
 
