@@ -134,7 +134,7 @@ try {
 		assert.equal(pwLink.includes('#'), false);
 		const missing = await call(mcp, 'read_paste', { link: pwLink });
 		assert.equal(missing.result.isError, true);
-		assert.match(textOf(missing), /password-protected/);
+		assert.match(textOf(missing), /password-protected; pass password/);
 		const read = await call(mcp, 'read_paste', { link: pwLink, password: 'pw-test' });
 		assert.equal(textOf(read), secret);
 	});
@@ -147,7 +147,7 @@ try {
 		assert.equal(stored.expiry, '1h');
 		const refused = await call(mcp, 'read_paste', { link: once });
 		assert.equal(refused.result.isError, true);
-		assert.match(textOf(refused), /burn-after-read/);
+		assert.match(textOf(refused), /burn-after-read.*burn: true/);
 		const read = await call(mcp, 'read_paste', { link: once, burn: true });
 		assert.equal(textOf(read), secret);
 		const again = await call(mcp, 'read_paste', { link: once, burn: true });

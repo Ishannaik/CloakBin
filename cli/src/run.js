@@ -206,10 +206,14 @@ function spawnWithSecrets(flags, values) {
 			child.stdout.pipe(redactStream(secrets)).pipe(process.stdout, { end: false });
 			child.stderr.pipe(redactStream(secrets)).pipe(process.stderr, { end: false });
 		}
-		// The terminal sends Ctrl-C to the child too, so SIGINT is only ignored here. Signals
-		// sent to this process alone are passed on.
+		// WHY: in a terminal, Ctrl-C already reaches the child, so a second SIGINT is not sent.
+		// Without a terminal, SIGINT reaches only this process and is passed on.
 		const forward = (signal) => () => child.kill(signal);
-		const handlers = { SIGINT: () => {}, SIGTERM: forward('SIGTERM'), SIGHUP: forward('SIGHUP') };
+		const handlers = {
+			SIGINT: process.stdin.isTTY ? () => {} : forward('SIGINT'),
+			SIGTERM: forward('SIGTERM'),
+			SIGHUP: forward('SIGHUP')
+		};
 		for (const [signal, handler] of Object.entries(handlers)) process.on(signal, handler);
 		const cleanup = () => {
 			for (const [signal, handler] of Object.entries(handlers)) process.off(signal, handler);

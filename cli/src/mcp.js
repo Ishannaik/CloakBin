@@ -150,6 +150,13 @@ export async function main(flags, { config, createPaste, fetchPlaintext, VERSION
 					password: password ?? null,
 					burn: burn === true,
 					save: null
+				}).catch((err) => {
+					// The shared errors name CLI flags; name this tool's arguments instead.
+					throw new Error(
+						err.message
+							.replace('Re-run with --burn to read it.', 'Call again with burn: true to read it.')
+							.replace('provide --password', 'pass password')
+					);
 				});
 				try {
 					return text(utf8.decode(bytes));
