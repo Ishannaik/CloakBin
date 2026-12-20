@@ -74,6 +74,8 @@ Usage:
   cloakbin login                   Sign in, so your pastes use your account's limits
   cloakbin whoami                  Show the signed-in account and its paste size limit
   cloakbin logout                  Sign out on this machine and on the server
+  cloakbin run --env NAME=<link> [--env ...] [flags] -- <command> [args...]
+                                   Run a command with pastes as env vars (see README)
 
 Flags:
   -e, --expiry <bucket|duration>   Server expiry bucket or duration, e.g. 30m (config or 7d)
@@ -393,18 +395,19 @@ async function createPaste(plaintext, flags) {
 	if (!data.id) fail('server response missing id');
 
 	const url = shareUrl(flags.host, data.id, enc.keyBase64url);
+	// WHY return instead of print: other commands reuse this and own their stdout.
+	return { url, id: data.id, expiresAt: data.expiresAt ?? null, burn: flags.burn };
+}
 
+function printReceipt(receipt, flags) {
 	if (flags.json) {
-		process.stdout.write(
-			JSON.stringify({ url, id: data.id, expiresAt: data.expiresAt ?? null, burn: flags.burn }) +
-				'\n'
-		);
+		process.stdout.write(JSON.stringify(receipt) + '\n');
 	} else {
 		process.stderr.write(statusLine('🔒', 'Encrypted locally — server only received ciphertext'));
 		if (flags.password) {
 			process.stderr.write('Password mode: recipient must supply the password to decrypt.\n');
 		}
-		process.stdout.write(url + '\n');
+		process.stdout.write(receipt.url + '\n');
 	}
 }
 
@@ -511,7 +514,8 @@ async function getPaste(ref, flags) {
 	}
 }
 
-async function readPaste(ref, flags, staged) {
+/** Fetch one paste, burn it when consented, and return the decrypted bytes. */
+async function fetchPlaintext(ref, flags, staged = {}) {
 	const { id, keyBase64url, host } = parsePasteRef(ref, flags.host);
 
 	const login = accountHeader(host, flags);
@@ -533,7 +537,7 @@ async function readPaste(ref, flags, staged) {
 		if (!flags.save) {
 			process.stderr.write('Your login has ended (run cloakbin login); reading without it.\n');
 		}
-		return readPaste(ref, { ...flags, anon: true }, staged);
+		return fetchPlaintext(ref, { ...flags, anon: true }, staged);
 	}
 
 	if (res.status === 404) {
@@ -572,7 +576,12 @@ async function readPaste(ref, flags, staged) {
 	// endpoint, which deletes the paste in the same step, so ask for explicit consent.
 	if (data.burnAfterRead) {
 		if (!flags.burn) {
-			fail('this paste is burn-after-read; reading it deletes it. Re-run with --burn to read it.');
+			throw Object.assign(
+				new Error(
+					'this paste is burn-after-read; reading it deletes it. Re-run with --burn to read it.'
+				),
+				{ code: 'BURN_CONSENT' }
+			);
 		}
 		const keyBytes = await pasteKeyBytes(
 			{ keyBase64url, saltBase64: data.salt },
@@ -597,7 +606,11 @@ async function readPaste(ref, flags, staged) {
 	} catch (err) {
 		fail(err.message);
 	}
+	return plaintext;
+}
 
+async function readPaste(ref, flags, staged) {
+	const plaintext = await fetchPlaintext(ref, flags, staged);
 	if (flags.save) {
 		// Hard links publish atomically; filesystems without them use exclusive creation.
 		// Keep the completed temp file on publication failure: a burn cannot be retried.
@@ -727,7 +740,25 @@ async function logoutCommand(flags) {
 
 const ACCOUNT_COMMANDS = { login: loginCommand, whoami: whoamiCommand, logout: logoutCommand };
 
+/** Host precedence: --host > CLOAKBIN_HOST > config host > public server. */
+function resolveHost(flagHost, config) {
+	return _validateHost(
+		flagHost ?? (process.env.CLOAKBIN_HOST || config.host || DEFAULT_HOST)
+	).replace(/\/+$/, '');
+}
+
+// WHY a separate parser: run takes repeated --env flags and passes everything after -- to the
+// command untouched. Both commands get the same host resolution and paste functions as the rest.
+async function extraCommand(name) {
+	const mod = await import('../src/run.js');
+	const flags = mod.parseArgs(argv.slice(1));
+	const config = await loadConfig();
+	flags.host = resolveHost(flags.host, config);
+	process.exitCode = await mod.main(flags, { config, createPaste, fetchPlaintext, VERSION });
+}
+
 async function main() {
+	if (argv[0] === 'run') return extraCommand(argv[0]);
 	const { flags, positionals } = parseArgs(argv);
 	jsonOutput = flags.json;
 
@@ -741,9 +772,7 @@ async function main() {
 	}
 
 	const config = await loadConfig();
-	flags.host = _validateHost(
-		flags.host ?? (process.env.CLOAKBIN_HOST || config.host || DEFAULT_HOST)
-	).replace(/\/+$/, '');
+	flags.host = resolveHost(flags.host, config);
 
 	const accountCommand = Object.hasOwn(ACCOUNT_COMMANDS, positionals[0])
 		? ACCOUNT_COMMANDS[/** @type {keyof typeof ACCOUNT_COMMANDS} */ (positionals[0])]
@@ -794,7 +823,7 @@ async function main() {
 		}
 	}
 
-	await createPaste(input.content, flags);
+	printReceipt(await createPaste(input.content, flags), flags);
 }
 
 main().catch((err) => {

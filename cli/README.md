@@ -114,6 +114,24 @@ Send secrets with cloakbin <file>; use --json for machine-readable receipts.
 Treat share links as secrets too. Do not log or commit them.
 ```
 
+## Run a command with secrets (`run`)
+
+`run` lets coding assistants and scripts use a secret without it showing up in their output, logs or conversation:
+
+```bash
+cloakbin run --env DATABASE_URL='<link>' -- npm run migrate
+cloakbin run --env TOKEN='<link1>' --env KEY='<link2>' -p 's3cret' -- ./deploy.sh
+```
+
+- Each link is fetched and decrypted in memory, and the value goes into the command's environment under `NAME`. It is never printed or written to disk.
+- One trailing newline is removed from each value. Names must match `[A-Za-z_][A-Za-z0-9_]*`. Empty, binary and NUL-containing values are refused.
+- **Fails closed:** if any link fails to fetch or decrypt, the command does not start. All links are checked, and normal links read, before any burn link is read.
+- **Burn links** are deleted by the read, so `run` warns that a re-run will fail. `--keep` refuses burn links instead, before anything is deleted.
+- **Redaction (default):** the command's stdout and stderr go through pipes, and every exact copy of a secret is replaced with `[cloakbin: redacted NAME]`. Stdin stays attached to the terminal. Use `--no-redact` for interactive programs that need a real terminal on stdout or stderr.
+- The command's exit code is passed through (128 + signal number if it was killed). Exit 1 means `run` itself failed.
+
+Redaction is a safety net, not a guarantee. It only catches the exact value. A program can still leak a transformed value (base64, URL-encoded, split, a prefix, a hash), write it to a file, or send it over the network. Values that are very short or common words also get redacted wherever they appear in output. Anyone who has a non-burn link can still read it with `cloakbin get`. `run` stops accidental exposure; it does not stop a program that sets out to reveal the secret.
+
 ## Flags
 
 | Flag                              | Description                                                                                                      |
@@ -148,7 +166,7 @@ cloakbin logout     # ends the login on the server and on this machine
 - Add `--anon` to any command to leave the login off.
 - Encryption does not change: the key still never leaves your machine.
 - `login` works with cloakbin.com. On a server without CLI sign-in, `login` says so and pastes stay anonymous.
-- To upload a file named `login`, `logout` or `whoami`, give a path: `cloakbin ./login`.
+- To upload a file named `login`, `logout`, `whoami` or `run`, give a path: `cloakbin ./login`.
 
 ## How the crypto works
 
