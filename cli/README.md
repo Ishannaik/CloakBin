@@ -132,6 +132,26 @@ cloakbin run --env TOKEN='<link1>' --env KEY='<link2>' -p 's3cret' -- ./deploy.s
 
 Redaction is a safety net, not a guarantee. It only catches the exact value. A program can still leak a transformed value (base64, URL-encoded, split, a prefix, a hash), write it to a file, or send it over the network. Values that are very short or common words also get redacted wherever they appear in output. Anyone who has a non-burn link can still read it with `cloakbin get`. `run` stops accidental exposure; it does not stop a program that sets out to reveal the secret.
 
+## MCP server (`mcp`)
+
+`cloakbin mcp` runs an [MCP](https://modelcontextprotocol.io) server over stdio, so MCP clients can create and read pastes. Encryption and decryption still happen on your machine; the paste server sees only ciphertext. Needs Node.js 20 or newer (the other commands still run on Node 18).
+
+```json
+{
+	"mcpServers": {
+		"cloakbin": { "command": "npx", "args": ["-y", "cloakbin", "mcp"] }
+	}
+}
+```
+
+| Tool                 | Input                                                        | Result                                                                                                                     |
+| -------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `create_paste`       | `content`, optional `language`, `expiry`, `burn`, `password` | The share link. Config `burn` and `expiry` apply as defaults                                                               |
+| `create_secret_link` | `content`, optional `expiry` (default `1h`), `password`      | A burn-after-read link. Its description tells the client not to repeat the secret                                          |
+| `read_paste`         | `link`, optional `password`, `burn`                          | The text. Burn pastes are read only with `burn: true`. Binary pastes are refused (a burn paste is already deleted by then) |
+
+The host follows the same rules as the CLI (`--host` > `CLOAKBIN_HOST` > config `host` > `https://cloakbin.com`), and your saved login is used unless you pass `--anon`. There is no tool that runs commands or touches files. Text a client reads with `read_paste` enters its context, so use `run` or `get --save` for secrets the client should not see.
+
 ## Flags
 
 | Flag                              | Description                                                                                                      |
@@ -166,7 +186,7 @@ cloakbin logout     # ends the login on the server and on this machine
 - Add `--anon` to any command to leave the login off.
 - Encryption does not change: the key still never leaves your machine.
 - `login` works with cloakbin.com. On a server without CLI sign-in, `login` says so and pastes stay anonymous.
-- To upload a file named `login`, `logout`, `whoami` or `run`, give a path: `cloakbin ./login`.
+- To upload a file named `login`, `logout`, `whoami`, `run` or `mcp`, give a path: `cloakbin ./login`.
 
 ## How the crypto works
 

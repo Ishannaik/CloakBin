@@ -76,6 +76,8 @@ Usage:
   cloakbin logout                  Sign out on this machine and on the server
   cloakbin run --env NAME=<link> [--env ...] [flags] -- <command> [args...]
                                    Run a command with pastes as env vars (see README)
+  cloakbin mcp [--host <url>] [--anon]
+                                   MCP server over stdio (Node 20+)
 
 Flags:
   -e, --expiry <bucket|duration>   Server expiry bucket or duration, e.g. 30m (config or 7d)
@@ -750,7 +752,7 @@ function resolveHost(flagHost, config) {
 // WHY a separate parser: run takes repeated --env flags and passes everything after -- to the
 // command untouched. Both commands get the same host resolution and paste functions as the rest.
 async function extraCommand(name) {
-	const mod = await import('../src/run.js');
+	const mod = await import(name === 'run' ? '../src/run.js' : '../src/mcp.js');
 	const flags = mod.parseArgs(argv.slice(1));
 	const config = await loadConfig();
 	flags.host = resolveHost(flags.host, config);
@@ -758,7 +760,7 @@ async function extraCommand(name) {
 }
 
 async function main() {
-	if (argv[0] === 'run') return extraCommand(argv[0]);
+	if (argv[0] === 'run' || argv[0] === 'mcp') return extraCommand(argv[0]);
 	const { flags, positionals } = parseArgs(argv);
 	jsonOutput = flags.json;
 
