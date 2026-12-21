@@ -8,6 +8,10 @@ All notable changes to CloakBin are documented here. Format based on
 
 ### Added
 
+- CLI 0.2.0: `cloakbin list` and `cloakbin delete <link|id>`. `list` prints your pastes
+  (id, created, expires, size, flags) or JSON with `--json`, one page or `--all`. `delete`
+  takes a full link or an id, removes the `#key` locally so it is never sent, and asks
+  first in a terminal; scripts must pass `--yes`. Both need `cloakbin login`.
 - Members can list and delete their own pastes. Pastes created while signed in record
   their owner. `DELETE /api/paste/[id]` deletes your own paste (403 for anyone else's,
   and for pastes made without a login). `GET /api/cli/pastes` lists your unexpired

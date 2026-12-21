@@ -98,6 +98,8 @@ Filesystems without hard links (including Windows FAT/exFAT) use exclusive desti
 
 - Create: `{"url":"…","id":"…","expiresAt":"…","burn":true}` (`expiresAt` is `null` if an older server omits it).
 - Get with `--save`: `{"saved":"./received.secret","bytes":123,"sha256":"<full 64 hex>"}`.
+- Delete: `{"deleted":"<id>","host":"https://…"}`.
+- List: `{"pastes":[{"id":"…","customUrl":null,"createdAt":"…","expiresAt":"…","size":123,"language":"…","burnAfterRead":false,"hasPassword":false}],"nextCursor":null}`.
 - Errors: `{"error":"…"}` on stderr, empty stdout, exit 1. For parse errors, `--json` must appear as a flag, not an option's value.
 
 JSON mode requires `--save` for `get`; it is not supported for account commands. CLI commands never prompt for passwords or burn consent. When either stdin or stdout is not a terminal, `login` behaves like `--no-browser`: it prints the verification link and code to stderr without opening a browser or prompting, then polls until approved, denied or expired. Polling uses the existing server-provided expiry deadline. `--no-browser` also keeps interactive login from opening a browser.
@@ -126,9 +128,12 @@ Treat share links as secrets too. Do not log or commit them.
 | `--host <url>`                    | Override `CLOAKBIN_HOST`, config host and public server default                                                  |
 | `--save <file>`                   | Receive into a private file without printing plaintext                                                           |
 | `--force`                         | Replace an existing `--save` file                                                                                |
-| `--json`                          | JSON create/save receipts and errors                                                                             |
+| `--json`                          | JSON create/save/delete receipts, list output and errors, for scripts                                            |
 | `--anon`                          | Leave your login off for this command                                                                            |
 | `--no-browser`                    | Interactive login: print the link without opening a browser                                                      |
+| `-y, --yes`                       | Delete without asking first (required when not run in a terminal)                                                |
+| `--limit <n>`                     | List: pastes per page, 1 to 100 (default 50)                                                                     |
+| `--all`                           | List: follow every page, not only the first                                                                      |
 | `-h, --help`                      | Show help                                                                                                        |
 | `-v, --version`                   | Show version                                                                                                     |
 
@@ -144,11 +149,30 @@ cloakbin logout     # ends the login on the server and on this machine
 
 - The login is saved per server in `~/.config/cloakbin/credentials.json` (on Windows, `%APPDATA%\cloakbin`), readable only by you. Set `CLOAKBIN_CONFIG_DIR` to use another folder.
 - It is sent only to the server it came from, and only over https (or to `localhost`).
-- It can create, read and burn pastes. It cannot change your account or billing.
+- It can create, read and burn pastes, and list and delete your own. It cannot change your account or billing, and it never has admin rights.
 - Add `--anon` to any command to leave the login off.
 - Encryption does not change: the key still never leaves your machine.
 - `login` works with cloakbin.com. On a server without CLI sign-in, `login` says so and pastes stay anonymous.
-- To upload a file named `login`, `logout` or `whoami`, give a path: `cloakbin ./login`.
+- To upload a file named `login`, `logout`, `whoami`, `list` or `delete`, give a path: `cloakbin ./login`.
+
+## Your pastes
+
+Signed in, you can list the pastes you created and delete them:
+
+```bash
+cloakbin list                      # newest first: id, created, expires, size, flags
+cloakbin list --all --json         # every page, as JSON
+cloakbin delete '<link>'           # asks first; add --yes to skip the question
+cloakbin delete <id> --yes         # a bare id works too (on --host or your default server)
+```
+
+- `delete` takes the full link or just the id. The `#key` part of a link is removed on your machine and never sent.
+- A full link is deleted on the server in the link, using your login for that server.
+- In a terminal, `delete` asks before it deletes. Without a terminal (scripts, CI) it needs `--yes`.
+- You can only delete your own pastes. Pastes made without your login are not yours to delete, even from the same machine.
+- `list` shows times in UTC. Flags: `burn` (burn after read), `password` (password mode). It never shows content or keys.
+- Both commands need `cloakbin login` for that server. Without it they stop with `not signed in`.
+- On a self-hosted server, both work once the server supports CLI sign-in.
 
 ## How the crypto works
 
