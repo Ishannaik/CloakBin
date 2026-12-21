@@ -77,8 +77,8 @@ const pasteSchema = new Schema<PasteDocument>(
 // Create TTL index for automatic expiry (using expireAfterSeconds: 0 means delete when expiresAt is reached)
 pasteSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 pasteSchema.index({ createdAt: -1 }); // For default admin sort (newest first)
-// A member's own pastes, newest first (GET /api/cli/pastes). Sparse: most pastes have no owner.
-pasteSchema.index({ ownerId: 1, createdAt: -1, _id: -1 }, { sparse: true });
+// A member's own pastes, newest first (GET /api/cli/pastes).
+pasteSchema.index({ ownerId: 1, createdAt: -1, _id: -1 });
 
 // Model (lazy initialization to avoid issues with hot reloading)
 let PasteModel: Model<PasteDocument>;

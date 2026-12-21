@@ -4,6 +4,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import type { DatabaseAdapter, OwnedPasteCursor, OwnedPasteItem } from '../types';
 import { MemoryAdapter } from './memory';
 
+// Every owner id starts with this, so cleanup removes only what this file created.
+const RUN = `owner-list-${Date.now()}-`;
+
 function rules(
 	name: string,
 	setup: () => Promise<DatabaseAdapter>,
@@ -52,7 +55,7 @@ function rules(
 		}
 
 		it('lists only the owner, newest first, ties by id, across pages', async () => {
-			const owner = `owner-${name}-${Date.now()}`;
+			const owner = `${RUN}order-${name}`;
 			const base = Date.now() - 60_000;
 			const older = await make(owner, 2, base);
 			const tied = await make(owner, 4, base + 1000); // same createdAt
@@ -69,7 +72,7 @@ function rules(
 		});
 
 		it('returns metadata with the ciphertext size, never content', async () => {
-			const owner = `meta-${name}-${Date.now()}`;
+			const owner = `${RUN}meta-${name}`;
 			await make(owner, 1, Date.now() - 1000);
 			const r = await db.listPastesByOwner(owner, { limit: 10, after: null });
 			if (!r.success) throw new Error(r.error);
@@ -83,7 +86,7 @@ function rules(
 		});
 
 		it('leaves out expired pastes', async () => {
-			const owner = `exp-${name}-${Date.now()}`;
+			const owner = `${RUN}exp-${name}`;
 			await make(owner, 2, Date.now() - 10_000, 5_000); // expired 5 s ago
 			const r = await db.listPastesByOwner(owner, { limit: 10, after: null });
 			if (!r.success) throw new Error(r.error);
@@ -106,8 +109,11 @@ if (MONGO) {
 		},
 		async () => {
 			const mongoose = (await import('mongoose')).default;
-			// Only ever drop a database that is named as a test database
-			if (/test/i.test(mongoose.connection.name)) await mongoose.connection.dropDatabase();
+			// WHY not dropDatabase: other test files may share this database while they run.
+			// Ownerless pastes made here are left for the TTL index, like any anonymous paste.
+			await mongoose.models.CloakPaste.deleteMany({
+				ownerId: { $regex: `^${RUN}` }
+			});
 			await mongoose.disconnect();
 		}
 	);
