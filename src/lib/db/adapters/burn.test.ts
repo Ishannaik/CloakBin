@@ -7,6 +7,8 @@ import { MemoryAdapter } from './memory';
 
 const proof = () => randomBytes(32);
 const hashOf = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+// Every paste this file creates, so the Mongo teardown removes only these.
+const created: string[] = [];
 
 function rules(
 	name: string,
@@ -33,6 +35,7 @@ function rules(
 				authHash: opts.authHash
 			});
 			if (!r.success) throw new Error(r.error);
+			created.push(r.data.id);
 			return r.data.id;
 		}
 
@@ -159,8 +162,8 @@ if (MONGO) {
 		},
 		async () => {
 			const mongoose = (await import('mongoose')).default;
-			// Only ever drop a database that is named as a test database
-			if (/test/i.test(mongoose.connection.name)) await mongoose.connection.dropDatabase();
+			// WHY not dropDatabase: other test files may share this database while they run.
+			await mongoose.models.CloakPaste.deleteMany({ _id: { $in: created as never[] } });
 			await mongoose.disconnect();
 		},
 		async (id) => {
