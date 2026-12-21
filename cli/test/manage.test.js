@@ -427,6 +427,26 @@ describe('cloakbin delete and list (end to end)', () => {
 		assert.ok(!JSON.stringify(server.seen).includes(KEY));
 	});
 
+	it('keeps the key out of unknown-flag errors for ids that start with -', async () => {
+		server.seen.length = 0;
+		for (const args of [
+			['delete', `-Ab12Cd34#${KEY}`, '--yes'],
+			['delete', `--Ab12Cd34#${KEY}`, '--yes'],
+			['get', `-Ab12Cd34#${KEY}`],
+			['delete', `-Ab12Cd34#${KEY}`, '--yes', '--json']
+		]) {
+			const r = await cli(args, signedIn);
+			assert.equal(r.code, 1, args.join(' '));
+			assert.match(r.stderr, /unknown flag -{1,2}Ab12Cd34/);
+			assert.ok(!(r.stdout + r.stderr).includes(KEY), `key leaked: ${args.join(' ')}`);
+		}
+		assert.equal(server.seen.length, 0);
+		const sep = await cli(['delete', '--yes', '--', `-Ab12Cd34#${KEY}`], signedIn);
+		assert.doesNotMatch(sep.stderr, /unknown flag/);
+		assert.ok(!(sep.stdout + sep.stderr).includes(KEY));
+		assert.ok(!JSON.stringify(server.seen).includes(KEY));
+	});
+
 	it('without a terminal, refuses to delete unless --yes, and sends nothing', async () => {
 		server.seen.length = 0;
 		const r = await cli(['delete', `Mine1234#${KEY}`], signedIn);

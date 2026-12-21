@@ -128,6 +128,17 @@ function requirePassword(value) {
 	return value;
 }
 
+/**
+ * An unknown argument as it may appear in an error message. A paste id can start with "-",
+ * so `-Ab12#key` reaches the flag parser.
+ * SECURITY: cut at "#" so a decryption key never reaches stderr.
+ * @param {string} arg
+ */
+function shownFlag(arg) {
+	const hash = arg.indexOf('#');
+	return hash === -1 ? arg : arg.slice(0, hash);
+}
+
 /** Hand-rolled flag parser: supports --flag value and --flag=value */
 function parseArgs(argv) {
 	const flags = {
@@ -241,7 +252,7 @@ function parseArgs(argv) {
 					}
 					break;
 				default:
-					fail(`unknown flag --${name}`);
+					fail(`unknown flag ${shownFlag(arg.slice(0, eq === -1 ? arg.length : eq))}`);
 			}
 			i++;
 			continue;
@@ -280,7 +291,7 @@ function parseArgs(argv) {
 				continue;
 			}
 			// multi-char short like -e7d not supported; treat as unknown
-			fail(`unknown flag -${short}`);
+			fail(`unknown flag ${shownFlag(arg)} (for a paste id that starts with -, put -- before it)`);
 		}
 
 		positionals.push(arg);
