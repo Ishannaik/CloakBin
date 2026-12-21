@@ -62,7 +62,7 @@ function isUtf8(bytes) {
 	}
 }
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const DEFAULT_HOST = 'https://cloakbin.com';
 const LANG_RE = /^[a-zA-Z0-9_-]{1,30}$/;
 const UA = `cloakbin-cli/${VERSION}`;
