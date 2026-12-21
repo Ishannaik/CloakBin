@@ -35,7 +35,10 @@ export function decodeCursor(raw: string | null): OwnedPasteCursor | null | 'inv
 		const { t, i } = value as { t?: unknown; i?: unknown };
 		if (typeof t !== 'number' || !Number.isSafeInteger(t) || t < 0) return 'invalid';
 		if (typeof i !== 'string' || !ID.test(i)) return 'invalid';
-		return { createdAt: new Date(t), id: i };
+		// WHY: a safe integer can still be past the Date range (8.64e15 ms), giving an Invalid Date.
+		const createdAt = new Date(t);
+		if (Number.isNaN(createdAt.getTime())) return 'invalid';
+		return { createdAt, id: i };
 	} catch {
 		return 'invalid';
 	}

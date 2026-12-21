@@ -39,9 +39,17 @@ describe('page cursor', () => {
 			enc({ t: 1, i: '../etc' }),
 			enc({ t: 1, i: { $gt: '' } }),
 			enc({ t: -5, i: 'abc' }),
+			enc({ t: 8_640_000_000_000_001, i: 'abc' }),
 			'x'.repeat(201)
 		]) {
 			expect(decodeCursor(raw), raw).toBe('invalid');
 		}
+	});
+
+	it('accepts the last valid Date', () => {
+		const raw = Buffer.from(JSON.stringify({ t: 8_640_000_000_000_000, i: 'abc' })).toString(
+			'base64url'
+		);
+		expect(decodeCursor(raw)).toEqual({ createdAt: new Date(8_640_000_000_000_000), id: 'abc' });
 	});
 });
