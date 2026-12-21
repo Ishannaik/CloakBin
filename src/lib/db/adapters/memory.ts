@@ -5,7 +5,22 @@
 
 import { nanoid } from 'nanoid';
 import { MAX_BURN_ATTEMPTS } from '../types';
-import type { BurnResult, DatabaseAdapter, CreatePasteInput, Paste, Result } from '../types';
+import type {
+	BurnResult,
+	DatabaseAdapter,
+	CreatePasteInput,
+	OwnedPasteCursor,
+	OwnedPastePage,
+	Paste,
+	Result
+} from '../types';
+
+/** Newest first; equal times fall back to the id, so the order is total and pages are stable. */
+function newestFirst(a: { createdAt: Date; id: string }, b: { createdAt: Date; id: string }) {
+	const byTime = b.createdAt.getTime() - a.createdAt.getTime();
+	if (byTime !== 0) return byTime;
+	return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+}
 
 export class MemoryAdapter implements DatabaseAdapter {
 	private pastes: Map<string, Paste> = new Map();
@@ -23,7 +38,8 @@ export class MemoryAdapter implements DatabaseAdapter {
 			hasPassword: input.hasPassword ?? false,
 			salt: input.salt ?? null,
 			burnAfterRead: input.burnAfterRead ?? false,
-			language: input.language ?? 'plaintext'
+			language: input.language ?? 'plaintext',
+			ownerId: input.ownerId ?? null
 		};
 		this.pastes.set(id, paste);
 		this.guards.set(id, { authHash: input.authHash ?? null, failedAttempts: 0 });
@@ -109,6 +125,34 @@ export class MemoryAdapter implements DatabaseAdapter {
 		}
 
 		return { success: true, data: { deleted } };
+	}
+
+	async listPastesByOwner(
+		ownerId: string,
+		{ limit, after }: { limit: number; after: OwnedPasteCursor | null }
+	): Promise<Result<OwnedPastePage>> {
+		const now = new Date();
+		const owned = [...this.pastes.values()]
+			.filter((p) => p.ownerId === ownerId && p.expiresAt >= now)
+			.sort(newestFirst)
+			.filter((p) => !after || newestFirst(after, p) < 0); // strictly after the cursor
+		const page = owned.slice(0, limit);
+		const last = page[page.length - 1];
+		return {
+			success: true,
+			data: {
+				pastes: page.map((p) => ({
+					id: p.id,
+					createdAt: p.createdAt,
+					expiresAt: p.expiresAt,
+					sizeBytes: Buffer.byteLength(p.content, 'utf8'),
+					language: p.language,
+					burnAfterRead: p.burnAfterRead,
+					hasPassword: p.hasPassword
+				})),
+				next: owned.length > limit && last ? { createdAt: last.createdAt, id: last.id } : null
+			}
+		};
 	}
 
 	async healthCheck(): Promise<Result<void>> {

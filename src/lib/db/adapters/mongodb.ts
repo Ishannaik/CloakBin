@@ -13,6 +13,8 @@ import type {
 	BurnResult,
 	CreatePasteInput,
 	DailyCount,
+	OwnedPasteCursor,
+	OwnedPastePage,
 	Paste,
 	PasteListItem,
 	PasteListOptions,
@@ -31,6 +33,7 @@ interface PasteDocument extends Omit<Document, '_id'> {
 	language: string;
 	authHash: string | null;
 	failedAttempts: number;
+	ownerId: string | null;
 }
 
 /** Public fields only: authHash and failedAttempts never leave the adapter. */
@@ -43,7 +46,8 @@ function toPaste(doc: PasteDocument): Paste {
 		hasPassword: doc.hasPassword,
 		salt: doc.salt,
 		burnAfterRead: doc.burnAfterRead,
-		language: doc.language || 'plaintext'
+		language: doc.language || 'plaintext',
+		ownerId: doc.ownerId ?? null
 	};
 }
 
@@ -60,7 +64,9 @@ const pasteSchema = new Schema<PasteDocument>(
 		language: { type: String, default: 'plaintext' },
 		// SECURITY: hash of the burn proof and the count of wrong proofs. Never returned.
 		authHash: { type: String, default: null },
-		failedAttempts: { type: Number, default: 0 }
+		failedAttempts: { type: Number, default: 0 },
+		// Member who created the paste; null for anonymous and admin pastes.
+		ownerId: { type: String, default: null }
 	},
 	{
 		// TTL index: MongoDB automatically deletes documents when expiresAt is reached
@@ -71,6 +77,8 @@ const pasteSchema = new Schema<PasteDocument>(
 // Create TTL index for automatic expiry (using expireAfterSeconds: 0 means delete when expiresAt is reached)
 pasteSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 pasteSchema.index({ createdAt: -1 }); // For default admin sort (newest first)
+// A member's own pastes, newest first (GET /api/cli/pastes). Sparse: most pastes have no owner.
+pasteSchema.index({ ownerId: 1, createdAt: -1, _id: -1 }, { sparse: true });
 
 // Model (lazy initialization to avoid issues with hot reloading)
 let PasteModel: Model<PasteDocument>;
@@ -138,7 +146,8 @@ export class MongoDBAdapter implements AdminAdapter {
 				burnAfterRead: input.burnAfterRead ?? false,
 				language: input.language ?? 'plaintext',
 				authHash: input.authHash ?? null,
-				failedAttempts: 0
+				failedAttempts: 0,
+				ownerId: input.ownerId ?? null
 			});
 
 			await paste.save();
@@ -181,7 +190,8 @@ export class MongoDBAdapter implements AdminAdapter {
 				salt: doc.salt,
 				burnAfterRead: doc.burnAfterRead,
 				language: doc.language || 'plaintext',
-				requiresAccessProof: !!doc.authHash
+				requiresAccessProof: !!doc.authHash,
+				ownerId: doc.ownerId ?? null
 			};
 
 			return { success: true, data: paste };
@@ -298,6 +308,70 @@ export class MongoDBAdapter implements AdminAdapter {
 			return { success: false, error: 'MongoDB not connected' };
 		} catch {
 			return { success: false, error: 'MongoDB health check failed' };
+		}
+	}
+
+	async listPastesByOwner(
+		ownerId: string,
+		{ limit, after }: { limit: number; after: OwnedPasteCursor | null }
+	): Promise<Result<OwnedPastePage>> {
+		try {
+			await connectDB();
+			const Model = getModel();
+
+			const match: Record<string, unknown> = { ownerId, expiresAt: { $gt: new Date() } };
+			if (after) {
+				match.$or = [
+					{ createdAt: { $lt: after.createdAt } },
+					{ createdAt: after.createdAt, _id: { $lt: after.id } }
+				];
+			}
+			// PERF: the size is computed in the database, so the ciphertext never leaves it.
+			const rows: {
+				_id: string;
+				createdAt: Date;
+				expiresAt: Date;
+				sizeBytes: number;
+				language: string | null;
+				burnAfterRead: boolean;
+				hasPassword: boolean;
+			}[] = await Model.aggregate([
+				{ $match: match },
+				{ $sort: { createdAt: -1, _id: -1 } },
+				// One extra row says whether another page exists.
+				{ $limit: limit + 1 },
+				{
+					$project: {
+						createdAt: 1,
+						expiresAt: 1,
+						sizeBytes: { $strLenBytes: '$content' },
+						language: 1,
+						burnAfterRead: 1,
+						hasPassword: 1
+					}
+				}
+			]);
+
+			const page = rows.slice(0, limit);
+			const last = page[page.length - 1];
+			return {
+				success: true,
+				data: {
+					pastes: page.map((r) => ({
+						id: r._id,
+						createdAt: r.createdAt,
+						expiresAt: r.expiresAt,
+						sizeBytes: r.sizeBytes,
+						language: r.language || 'plaintext',
+						burnAfterRead: !!r.burnAfterRead,
+						hasPassword: !!r.hasPassword
+					})),
+					next: rows.length > limit && last ? { createdAt: last.createdAt, id: last._id } : null
+				}
+			};
+		} catch (error) {
+			console.error('MongoDB listPastesByOwner error:', error);
+			return { success: false, error: 'Failed to list pastes' };
 		}
 	}
 
