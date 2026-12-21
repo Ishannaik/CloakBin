@@ -25,6 +25,7 @@ import {
 	formatTime,
 	listPage,
 	listPastes,
+	MAX_PAGES,
 	parseLimit
 } from '../src/manage.js';
 
@@ -239,13 +240,39 @@ describe('listPage and listPastes', () => {
 		assert.equal(calls.length, 3);
 	});
 
-	it('--all stops when the server repeats a cursor', async () => {
+	it('--all fails, not a silent partial list, when the server repeats a cursor', async () => {
 		const { fetch, calls } = stubFetch(() =>
 			jsonResponse(200, { pastes: [paste('a')], nextCursor: 'same' })
 		);
-		const all = await listPastes(remote(fetch), { all: true });
+		await assert.rejects(listPastes(remote(fetch), { all: true }), /repeated a page.*not complete/);
 		assert.equal(calls.length, 2);
-		assert.equal(all.pastes.length, 2);
+	});
+
+	it('--all fails when the page cap stops it with pages left', async () => {
+		let n = 0;
+		const { fetch, calls } = stubFetch(() =>
+			jsonResponse(200, { pastes: [paste(`p${n}`)], nextCursor: `c${++n}` })
+		);
+		await assert.rejects(
+			listPastes(remote(fetch), { limit: 1, all: true }),
+			new RegExp(`stopped after ${MAX_PAGES} pages.*--limit`)
+		);
+		assert.equal(calls.length, MAX_PAGES);
+	});
+
+	it('--all succeeds when the last page arrives exactly at the cap', async () => {
+		let n = 0;
+		const { fetch, calls } = stubFetch(() => {
+			n++;
+			return jsonResponse(200, {
+				pastes: [paste(`p${n}`)],
+				nextCursor: n < MAX_PAGES ? `c${n}` : null
+			});
+		});
+		const all = await listPastes(remote(fetch), { limit: 1, all: true });
+		assert.equal(all.pastes.length, MAX_PAGES);
+		assert.equal(all.nextCursor, null);
+		assert.equal(calls.length, MAX_PAGES);
 	});
 
 	it('without --all, returns the first page and its cursor', async () => {

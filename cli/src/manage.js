@@ -10,7 +10,7 @@ import { pasteIdFromPath } from './paste-ref.js';
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 100;
 // Stop --all after this many pages, whatever the server says.
-const MAX_PAGES = 1000;
+export const MAX_PAGES = 1000;
 // Paste ids and custom paste names. Anything else is not a paste reference.
 const PASTE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
 
@@ -218,6 +218,7 @@ export async function listPage(remote, { limit = DEFAULT_LIMIT, cursor = null } 
 
 /**
  * Your pastes: one page, or with `all` every page. The result's nextCursor is null after --all.
+ * @throws {Error} with `all`, when the pages cannot all be fetched (page cap or a repeated cursor)
  * @param {Remote} remote
  * @param {{ limit?: number, all?: boolean }} [opts]
  * @returns {Promise<ListPage>}
@@ -228,9 +229,15 @@ export async function listPastes(remote, { limit = DEFAULT_LIMIT, all = false } 
 	const pastes = [...first.pastes];
 	const seen = new Set();
 	let cursor = first.nextCursor;
-	for (let page = 1; cursor && page < MAX_PAGES; page++) {
+	for (let page = 1; cursor; page++) {
+		// WHY throw: --all promises the whole list, so a partial one must not look complete.
+		if (page >= MAX_PAGES) {
+			throw new Error(
+				`stopped after ${MAX_PAGES} pages and the list is not complete; use a larger --limit`
+			);
+		}
 		// WHY: a server that hands back the same cursor would otherwise loop forever.
-		if (seen.has(cursor)) break;
+		if (seen.has(cursor)) throw new Error('the server repeated a page; the list is not complete');
 		seen.add(cursor);
 		const next = await listPage(remote, { limit, cursor });
 		pastes.push(...next.pastes);
