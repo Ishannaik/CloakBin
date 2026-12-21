@@ -121,7 +121,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
 			salt: salt,
 			burnAfterRead: burnAfterReadValidation.value,
 			language: safeLanguage,
-			authHash: authHash ?? null
+			authHash: authHash ?? null,
+			// Lets the member list and delete it later. Admin and anonymous pastes have no owner.
+			ownerId: locals.user?.id ?? null
 		});
 
 		if (!result.success) {

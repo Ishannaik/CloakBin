@@ -86,7 +86,47 @@ export const GET: RequestHandler = async ({ params }) => {
 	}
 };
 
-// DELETE handler removed: paste deletion should only happen via:
-// - POST /api/paste/[id]/burn (for burn-after-read, atomic delete+return)
-// - Automatic TTL expiry (MongoDB TTL index / cleanup cron)
-// - Admin panel (admin-authenticated bulk delete)
+/**
+ * DELETE /api/paste/[id] - Delete one of your own pastes
+ *
+ * Needs a member session: the `cb_session` cookie or a CLI token (`Authorization: Bearer`).
+ * 200 { success: true } | 401 not signed in | 403 not your paste | 404 not found or expired
+ *
+ * Other ways a paste is removed: POST /burn (burn-after-read), expiry, and the admin panel.
+ */
+export const DELETE: RequestHandler = async ({ params, locals }) => {
+	try {
+		// SECURITY: owner only. This route never reads locals.isAdmin, so neither an admin
+		// cookie nor a CLI token can delete someone else's paste here; admins use the panel.
+		if (!locals.user) {
+			return json({ error: 'Not signed in' }, { status: 401 });
+		}
+
+		const { id } = params;
+		if (!id || id.trim().length === 0) {
+			return json({ error: 'Invalid paste ID' }, { status: 400 });
+		}
+
+		const result = await db.getPaste(id);
+		if (!result.success) {
+			return json({ error: result.error }, { status: 500 });
+		}
+		const paste = result.data;
+		if (!paste || new Date() > paste.expiresAt) {
+			return json({ error: 'Paste not found' }, { status: 404 });
+		}
+		// Pastes created without a login have no owner, so nobody can delete them this way.
+		if (!paste.ownerId || paste.ownerId !== locals.user.id) {
+			return json({ error: 'You can only delete your own pastes' }, { status: 403 });
+		}
+
+		const deleted = await db.deletePaste(id);
+		if (!deleted.success) {
+			return json({ error: deleted.error }, { status: 500 });
+		}
+		return json({ success: true }, { headers: { 'Cache-Control': 'private, no-store' } });
+	} catch (error) {
+		console.error('Error deleting paste:', error);
+		return json({ error: 'Internal server error' }, { status: 500 });
+	}
+};

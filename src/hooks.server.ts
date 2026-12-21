@@ -11,6 +11,7 @@ import { resolveRateLimits } from '$lib/server/rateLimitConfig';
 import { accounts } from '$lib/db/accounts';
 import { resolveSession, SESSION_COOKIE } from '$lib/server/accounts/service';
 import { createRequiresLogin } from '$lib/server/accounts/env';
+import { resolveCliAuth } from '$lib/server/cli-auth';
 
 // Fail at startup, not on the first paste, when CREATE_REQUIRES_LOGIN has a typo.
 createRequiresLogin();
@@ -257,11 +258,26 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// ============================================
 	// MEMBER SESSION
 	// ============================================
-	// Only requests that carry the cookie touch the database.
+	// Only requests that carry the cookie or a CLI token touch the database.
 	event.locals.user = null;
-	const sessionToken = event.cookies.get(SESSION_COOKIE);
-	if (sessionToken && !isHealthCheck) {
-		event.locals.user = await resolveSession(accounts, sessionToken);
+	const cliAuth = await resolveCliAuth(event.request, event.url.pathname, (token) =>
+		resolveSession(accounts, token)
+	);
+	if (cliAuth.kind === 'invalid') {
+		return new Response(JSON.stringify({ error: 'Not signed in' }), {
+			status: 401,
+			headers: { 'Content-Type': 'application/json' }
+		});
+	}
+	if (cliAuth.kind === 'user') {
+		// SECURITY: a CLI token signs in a member, never the admin, whatever cookies came with it.
+		event.locals.isAdmin = false;
+		event.locals.user = cliAuth.user;
+	} else {
+		const sessionToken = event.cookies.get(SESSION_COOKIE);
+		if (sessionToken && !isHealthCheck) {
+			event.locals.user = await resolveSession(accounts, sessionToken);
+		}
 	}
 
 	// Run the actual route handler
