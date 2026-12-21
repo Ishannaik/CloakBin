@@ -3,7 +3,15 @@
  * Edge-friendly SQLite (great for Vercel/Cloudflare)
  */
 
-import type { BurnResult, DatabaseAdapter, CreatePasteInput, Paste, Result } from '../types';
+import type {
+	BurnResult,
+	DatabaseAdapter,
+	CreatePasteInput,
+	Paste,
+	Result,
+	OwnedPasteCursor,
+	OwnedPastePage
+} from '../types';
 
 // TODO: Add libsql client: pnpm add @libsql/client
 // TODO: Use TURSO_DATABASE_URL and TURSO_AUTH_TOKEN from environment
@@ -71,5 +79,16 @@ export class TursoAdapter implements DatabaseAdapter {
 	async healthCheck(): Promise<Result<void>> {
 		// TODO: Implement
 		throw new Error('TODO: Implement healthCheck');
+	}
+
+	async listPastesByOwner(
+		_ownerId: string,
+		_options: { limit: number; after: OwnedPasteCursor | null }
+	): Promise<Result<OwnedPastePage>> {
+		// TODO: Implement. Same rules as the MongoDB adapter:
+		// - only pastes whose owner_id = ownerId and expires_at > now, never the content
+		// - ORDER BY created_at DESC, id DESC; start after the cursor (created_at, id)
+		// - fetch limit + 1 rows: an extra row means `next` is the cursor of the last returned row
+		throw new Error('TODO: Implement listPastesByOwner');
 	}
 }

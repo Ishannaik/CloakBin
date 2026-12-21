@@ -30,6 +30,16 @@ import { shareUrl, validateHost as _validateHost } from '../src/host.js';
 import { parsePasteRef as parsePasteRefRaw } from '../src/paste-ref.js';
 import { statusLine } from '../src/status.js';
 import {
+	DEFAULT_LIMIT,
+	askYesNo,
+	confirmMode,
+	deleteRemote,
+	deleteTarget,
+	formatTable,
+	listPastes,
+	parseLimit
+} from '../src/manage.js';
+import {
 	authHeader,
 	deviceLogin,
 	formatSize,
@@ -52,7 +62,7 @@ function isUtf8(bytes) {
 	}
 }
 
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const DEFAULT_HOST = 'https://cloakbin.com';
 const LANG_RE = /^[a-zA-Z0-9_-]{1,30}$/;
 const UA = `cloakbin-cli/${VERSION}`;
@@ -61,7 +71,10 @@ let jsonOutput = false;
 for (let i = 0; i < argv.length && argv[i] !== '--'; i++) {
 	const arg = argv[i];
 	if (arg === '--json' || arg.startsWith('--json=')) jsonOutput = true;
-	else if (['-p', '-e', '--password', '--expiry', '--lang', '--host', '--save'].includes(arg)) i++;
+	else if (
+		['-p', '-e', '--password', '--expiry', '--lang', '--host', '--save', '--limit'].includes(arg)
+	)
+		i++;
 }
 
 function usage() {
@@ -74,6 +87,9 @@ Usage:
   cloakbin login                   Sign in, so your pastes use your account's limits
   cloakbin whoami                  Show the signed-in account and its paste size limit
   cloakbin logout                  Sign out on this machine and on the server
+  cloakbin list                    List your pastes on the server (needs login)
+  cloakbin delete <url-or-id>      Delete one of your pastes (needs login). The #key in a
+                                   link stays on this machine
 
 Flags:
   -e, --expiry <bucket|duration>   Server expiry bucket or duration, e.g. 30m (config or 7d)
@@ -84,9 +100,13 @@ Flags:
       --lang <language>            Syntax language hint (auto-detected from file ext)
       --host <url>                 Server: flag > CLOAKBIN_HOST > config > https://cloakbin.com
       --save <file>                Save privately (0600); never print decrypted contents
-      --json                       JSON create/save receipts; JSON errors on stderr
+      --json                       JSON create/save/delete receipts and list output, for
+                                   scripts; JSON errors on stderr
       --force                      Overwrite an existing file when used with --save
       --anon                       Do not use your login for this command
+  -y, --yes                        Delete: do not ask first (required without a terminal)
+      --limit <n>                  List: pastes per page, 1-100 (default 50)
+      --all                        List: follow every page, not only the first
       --no-browser                 Interactive login: do not open a browser
   -h, --help                       Show help
   -v, --version                    Show version
@@ -108,6 +128,17 @@ function requirePassword(value) {
 	return value;
 }
 
+/**
+ * An unknown argument as it may appear in an error message. A paste id can start with "-",
+ * so `-Ab12#key` reaches the flag parser.
+ * SECURITY: cut at "#" so a decryption key never reaches stderr.
+ * @param {string} arg
+ */
+function shownFlag(arg) {
+	const hash = arg.indexOf('#');
+	return hash === -1 ? arg : arg.slice(0, hash);
+}
+
 /** Hand-rolled flag parser: supports --flag value and --flag=value */
 function parseArgs(argv) {
 	const flags = {
@@ -120,6 +151,9 @@ function parseArgs(argv) {
 		force: false,
 		anon: false,
 		noBrowser: false,
+		yes: false,
+		limit: undefined,
+		all: false,
 		json: false,
 		help: false,
 		version: false
@@ -202,8 +236,23 @@ function parseArgs(argv) {
 				case 'no-browser':
 					flags.noBrowser = true;
 					break;
+				case 'yes':
+					flags.yes = true;
+					break;
+				case 'all':
+					flags.all = true;
+					break;
+				case 'limit':
+					value = value !== undefined ? value : argv[++i];
+					if (value === undefined) fail('--limit requires a value');
+					try {
+						flags.limit = parseLimit(value);
+					} catch (err) {
+						fail(err.message);
+					}
+					break;
 				default:
-					fail(`unknown flag --${name}`);
+					fail(`unknown flag ${shownFlag(arg.slice(0, eq === -1 ? arg.length : eq))}`);
 			}
 			i++;
 			continue;
@@ -222,6 +271,11 @@ function parseArgs(argv) {
 				i++;
 				continue;
 			}
+			if (short === 'y') {
+				flags.yes = true;
+				i++;
+				continue;
+			}
 			if (short === 'e') {
 				const value = argv[++i];
 				if (value === undefined) fail('-e requires a value');
@@ -237,7 +291,7 @@ function parseArgs(argv) {
 				continue;
 			}
 			// multi-char short like -e7d not supported; treat as unknown
-			fail(`unknown flag -${short}`);
+			fail(`unknown flag ${shownFlag(arg)} (for a paste id that starts with -, put -- before it)`);
 		}
 
 		positionals.push(arg);
@@ -725,6 +779,64 @@ async function logoutCommand(flags) {
 		);
 }
 
+/**
+ * The saved login for a command that cannot work without one.
+ * @param {string} host
+ * @param {{ anon: boolean }} flags
+ * @param {string} command
+ */
+function requireLogin(host, flags, command) {
+	if (flags.anon) fail(`${command} needs your login; drop --anon`);
+	const token = loadToken(host);
+	if (!token) {
+		const hostFlag = host === DEFAULT_HOST ? '' : ` --host ${host}`;
+		fail(`not signed in to ${host}: run cloakbin login${hostFlag}`);
+	}
+	return token;
+}
+
+async function deleteCommand(ref, flags) {
+	let target;
+	try {
+		target = deleteTarget(ref, flags.host);
+	} catch (err) {
+		fail(err.message);
+	}
+	const { host, id } = target;
+	const token = requireLogin(host, flags, 'delete');
+	let mode;
+	try {
+		mode = confirmMode({ yes: flags.yes, isTTY: !!process.stdin.isTTY && !!process.stderr.isTTY });
+	} catch (err) {
+		fail(err.message);
+	}
+	if (mode === 'ask') {
+		const ok = await askYesNo(`Delete paste ${id} from ${host}? This cannot be undone. [y/N] `);
+		if (!ok) fail('not deleted');
+	}
+	await deleteRemote({ host, token, ua: UA }, id);
+	if (flags.json) process.stdout.write(JSON.stringify({ deleted: id, host }) + '\n');
+	else say(statusLine('🗑️', `Deleted ${id}`).trimEnd());
+}
+
+async function listCommand(flags) {
+	const token = requireLogin(flags.host, flags, 'list');
+	const result = await listPastes(
+		{ host: flags.host, token, ua: UA },
+		{ limit: flags.limit ?? DEFAULT_LIMIT, all: flags.all }
+	);
+	if (flags.json) {
+		process.stdout.write(JSON.stringify(result) + '\n');
+		return;
+	}
+	if (result.pastes.length === 0) {
+		say(`No pastes on ${flags.host}.`);
+		return;
+	}
+	process.stdout.write(formatTable(result.pastes));
+	if (result.nextCursor) say('More pastes on the server: add --all to list them all.');
+}
+
 const ACCOUNT_COMMANDS = { login: loginCommand, whoami: whoamiCommand, logout: logoutCommand };
 
 async function main() {
@@ -753,6 +865,18 @@ async function main() {
 	if (accountCommand && positionals.length === 1) {
 		if (flags.json) fail('--json is supported for create and get --save, not account commands');
 		await accountCommand(flags);
+		return;
+	}
+
+	if (positionals[0] === 'list') {
+		if (positionals.length > 1) fail('usage: cloakbin list [--json] [--limit N] [--all]');
+		await listCommand(flags);
+		return;
+	}
+
+	if (positionals[0] === 'delete') {
+		if (positionals.length !== 2) fail('usage: cloakbin delete <url-or-id> [--yes]');
+		await deleteCommand(positionals[1], flags);
 		return;
 	}
 

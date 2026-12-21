@@ -15,6 +15,9 @@ export interface Paste {
 	language: string; // detected language (e.g., "javascript", "python", "plaintext")
 	// Burn pastes: true when /burn checks an access proof. Never the hash itself.
 	requiresAccessProof?: boolean;
+	// Member who created the paste, or null for anonymous and admin pastes. Server-side only:
+	// the public GET never returns it.
+	ownerId?: string | null;
 }
 
 export interface CreatePasteInput {
@@ -29,6 +32,31 @@ export interface CreatePasteInput {
 	 * Stored only; never returned. Null for pastes made by clients that predate it.
 	 */
 	authHash?: string | null;
+	/** Signed-in member creating the paste; lets them list and delete it later. */
+	ownerId?: string | null;
+}
+
+/** One of a member's own pastes, as `GET /api/cli/pastes` lists it. Metadata only. */
+export interface OwnedPasteItem {
+	id: string;
+	createdAt: Date;
+	expiresAt: Date;
+	sizeBytes: number; // length of the stored ciphertext
+	language: string;
+	burnAfterRead: boolean;
+	hasPassword: boolean;
+}
+
+/** Position after the last item of a page: pages run newest first, ties broken by id. */
+export interface OwnedPasteCursor {
+	createdAt: Date;
+	id: string;
+}
+
+export interface OwnedPastePage {
+	pastes: OwnedPasteItem[];
+	/** Null on the last page. */
+	next: OwnedPasteCursor | null;
 }
 
 /** Wrong burn proofs a password paste survives; the next wrong one deletes it. */
@@ -68,6 +96,14 @@ export interface DatabaseAdapter {
 	burnPaste(id: string, accessHash: string | null): Promise<Result<BurnResult>>;
 	cleanupExpired(): Promise<Result<{ deleted: number }>>;
 	healthCheck(): Promise<Result<void>>;
+	/**
+	 * A member's unexpired pastes, newest first (createdAt desc, then id desc), starting after
+	 * `after`. `limit` is already clamped by the caller. Never returns content.
+	 */
+	listPastesByOwner(
+		ownerId: string,
+		options: { limit: number; after: OwnedPasteCursor | null }
+	): Promise<Result<OwnedPastePage>>;
 }
 
 // ============================================
