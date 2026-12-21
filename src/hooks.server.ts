@@ -9,7 +9,7 @@ import { verifyAdminSession } from '$lib/server/admin-auth';
 import { resolveRateLimitType } from '$lib/server/rateLimit';
 import { resolveRateLimits } from '$lib/server/rateLimitConfig';
 import { accounts } from '$lib/db/accounts';
-import { resolveSession, SESSION_COOKIE } from '$lib/server/accounts/service';
+import { checkSession, resolveSession, SESSION_COOKIE } from '$lib/server/accounts/service';
 import { createRequiresLogin } from '$lib/server/accounts/env';
 import { resolveCliAuth } from '$lib/server/cli-auth';
 
@@ -261,8 +261,14 @@ export const handle: Handle = async ({ event, resolve }) => {
 	// Only requests that carry the cookie or a CLI token touch the database.
 	event.locals.user = null;
 	const cliAuth = await resolveCliAuth(event.request, event.url.pathname, (token) =>
-		resolveSession(accounts, token)
+		checkSession(accounts, token)
 	);
+	if (cliAuth.kind === 'unavailable') {
+		return new Response(
+			JSON.stringify({ error: 'Could not check your login right now. Try again shortly.' }),
+			{ status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '30' } }
+		);
+	}
 	if (cliAuth.kind === 'invalid') {
 		return new Response(JSON.stringify({ error: 'Not signed in' }), {
 			status: 401,

@@ -77,4 +77,10 @@ describe('resolveCliAuth', () => {
 		const req = request('GET', '/api/cli/pastes', 'Bearer ended');
 		expect(await resolveCliAuth(req, '/api/cli/pastes', lookup)).toEqual({ kind: 'invalid' });
 	});
+
+	it('is unavailable when the account store cannot answer, not invalid', async () => {
+		const lookup = vi.fn().mockResolvedValue('unavailable');
+		const req = request('GET', '/api/cli/pastes', 'Bearer good');
+		expect(await resolveCliAuth(req, '/api/cli/pastes', lookup)).toEqual({ kind: 'unavailable' });
+	});
 });

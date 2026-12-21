@@ -90,6 +90,19 @@ describe('CLI token in the server hook', () => {
 		expect(seen).toBeNull();
 	});
 
+	it('answers 503, not 401, when the account store fails during the lookup', async () => {
+		const spy = vi
+			.spyOn(accounts, 'getSession')
+			.mockResolvedValueOnce({ success: false, error: 'store down' });
+		try {
+			const { response, seen } = await run('GET', '/api/cli/pastes', { bearer: token });
+			expect(response.status).toBe(503);
+			expect(seen).toBeNull();
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
 	it('ignores the token on other routes', async () => {
 		const { seen } = await run('GET', '/admin/users', { bearer: token });
 		expect(seen?.user).toBeNull();
