@@ -100,6 +100,7 @@ Filesystems without hard links (including Windows FAT/exFAT) use exclusive desti
 - Get with `--save`: `{"saved":"./received.secret","bytes":123,"sha256":"<full 64 hex>"}`.
 - Delete: `{"deleted":"<id>","host":"https://…"}`.
 - List: `{"pastes":[{"id":"…","customUrl":null,"createdAt":"…","expiresAt":"…","size":123,"language":"…","burnAfterRead":false,"hasPassword":false}],"nextCursor":null}`.
+- Report: `{"url":"https://…/report/paste/<id>?reason=spam","id":"…","host":"https://…","reason":"spam","submitted":false}`. It never opens a browser.
 - Errors: `{"error":"…"}` on stderr, empty stdout, exit 1. For parse errors, `--json` must appear as a flag, not an option's value.
 
 JSON mode requires `--save` for `get`; it is not supported for account commands. CLI commands never prompt for passwords or burn consent. When either stdin or stdout is not a terminal, `login` behaves like `--no-browser`: it prints the verification link and code to stderr without opening a browser or prompting, then polls until approved, denied or expired. Polling uses the existing server-provided expiry deadline. `--no-browser` also keeps interactive login from opening a browser.
@@ -128,9 +129,10 @@ Treat share links as secrets too. Do not log or commit them.
 | `--host <url>`                    | Override `CLOAKBIN_HOST`, config host and public server default                                                  |
 | `--save <file>`                   | Receive into a private file without printing plaintext                                                           |
 | `--force`                         | Replace an existing `--save` file                                                                                |
-| `--json`                          | JSON create/save/delete receipts, list output and errors, for scripts                                            |
+| `--json`                          | JSON create/save/delete/report receipts, list output and errors, for scripts                                     |
 | `--anon`                          | Leave your login off for this command                                                                            |
-| `--no-browser`                    | Interactive login: print the link without opening a browser                                                      |
+| `--reason <reason>`               | Report: `dmca`, `abuse`, `spam`, `other` or `child_abuse`                                                        |
+| `--no-browser`                    | Interactive login and report: print the link without opening a browser                                           |
 | `-y, --yes`                       | Delete without asking first (required when not run in a terminal)                                                |
 | `--limit <n>`                     | List: pastes per page, 1 to 100 (default 50)                                                                     |
 | `--all`                           | List: follow every page, not only the first                                                                      |
@@ -153,7 +155,7 @@ cloakbin logout     # ends the login on the server and on this machine
 - Add `--anon` to any command to leave the login off.
 - Encryption does not change: the key still never leaves your machine.
 - `login` works with cloakbin.com. On a server without CLI sign-in, `login` says so and pastes stay anonymous.
-- To upload a file named `login`, `logout`, `whoami`, `list` or `delete`, give a path: `cloakbin ./login`.
+- To upload a file named `login`, `logout`, `whoami`, `list`, `delete` or `report`, give a path: `cloakbin ./login`.
 
 ## Your pastes
 
@@ -173,6 +175,21 @@ cloakbin delete <id> --yes         # a bare id works too (on --host or your defa
 - `list` shows times in UTC. Flags: `burn` (burn after read), `password` (password mode). It never shows content or keys.
 - Both commands need `cloakbin login` for that server. Without it they stop with `not signed in`.
 - On a self-hosted server, both work once the server supports CLI sign-in.
+
+## Reporting a paste
+
+```bash
+cloakbin report '<link>'                 # asks for the reason, then opens the report form
+cloakbin report <id> --reason spam       # a bare id works too (on --host or your default server)
+cloakbin report '<link>' --reason spam --json
+```
+
+- The CLI only prepares the report. It never sends one: you check the form in your browser and submit it there. A script or an agent can hand you the link, but a person has to send it.
+- The `#key` part of the link is removed on your machine. The form cannot read the paste, so no copy of it is included. Describe there what you saw.
+- Reasons come from the server: `dmca`, `abuse`, `spam`, `other`, `child_abuse`.
+- Opening the form does not open the paste, so a burn-after-read paste is not used up.
+- Without a terminal, `report` needs `--reason` and only prints the address.
+- A self-hosted server without a report form gets a clear error. Contact whoever runs it.
 
 ## How the crypto works
 
