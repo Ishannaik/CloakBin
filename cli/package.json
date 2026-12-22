@@ -1,6 +1,6 @@
 {
 	"name": "cloakbin",
-	"version": "0.2.0",
+	"version": "0.3.0",
 	"description": "Zero-knowledge encrypted pastebin CLI — content is encrypted on your machine before upload",
 	"type": "module",
 	"bin": {

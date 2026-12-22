@@ -8,7 +8,7 @@ All notable changes to CloakBin are documented here. Format based on
 
 ### Added
 
-- CLI: `cloakbin report <link|id> [--reason <reason>]` opens the server's report form with the
+- CLI 0.3.0: `cloakbin report <link|id> [--reason <reason>]` opens the server's report form with the
   paste and the reason filled in. It removes the `#key` first and never sends a report itself;
   a person submits the form. `--json` prints the address for scripts. On a server without a
   report form it says so.
