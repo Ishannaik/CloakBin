@@ -39,6 +39,7 @@ import {
 	listPastes,
 	parseLimit
 } from '../src/manage.js';
+import { askReason, fetchReasons, matchReason, pasteTarget, reportUrl } from '../src/report.js';
 import {
 	authHeader,
 	deviceLogin,
@@ -72,7 +73,17 @@ for (let i = 0; i < argv.length && argv[i] !== '--'; i++) {
 	const arg = argv[i];
 	if (arg === '--json' || arg.startsWith('--json=')) jsonOutput = true;
 	else if (
-		['-p', '-e', '--password', '--expiry', '--lang', '--host', '--save', '--limit'].includes(arg)
+		[
+			'-p',
+			'-e',
+			'--password',
+			'--expiry',
+			'--lang',
+			'--host',
+			'--save',
+			'--limit',
+			'--reason'
+		].includes(arg)
 	)
 		i++;
 }
@@ -90,6 +101,8 @@ Usage:
   cloakbin list                    List your pastes on the server (needs login)
   cloakbin delete <url-or-id>      Delete one of your pastes (needs login). The #key in a
                                    link stays on this machine
+  cloakbin report <url-or-id>      Open the server's report form with the paste filled in. You
+                                   send it there; the CLI never does. The #key stays here
 
 Flags:
   -e, --expiry <bucket|duration>   Server expiry bucket or duration, e.g. 30m (config or 7d)
@@ -100,14 +113,16 @@ Flags:
       --lang <language>            Syntax language hint (auto-detected from file ext)
       --host <url>                 Server: flag > CLOAKBIN_HOST > config > https://cloakbin.com
       --save <file>                Save privately (0600); never print decrypted contents
-      --json                       JSON create/save/delete receipts and list output, for
+      --json                       JSON create/save/delete/report receipts and list output, for
                                    scripts; JSON errors on stderr
       --force                      Overwrite an existing file when used with --save
       --anon                       Do not use your login for this command
   -y, --yes                        Delete: do not ask first (required without a terminal)
       --limit <n>                  List: pastes per page, 1-100 (default 50)
       --all                        List: follow every page, not only the first
-      --no-browser                 Interactive login: do not open a browser
+      --reason <reason>            Report: dmca, abuse, spam, other or child_abuse (asked for
+                                   in a terminal when missing)
+      --no-browser                 Interactive login and report: do not open a browser
   -h, --help                       Show help
   -v, --version                    Show version
 
@@ -154,6 +169,7 @@ function parseArgs(argv) {
 		yes: false,
 		limit: undefined,
 		all: false,
+		reason: undefined,
 		json: false,
 		help: false,
 		version: false
@@ -241,6 +257,11 @@ function parseArgs(argv) {
 					break;
 				case 'all':
 					flags.all = true;
+					break;
+				case 'reason':
+					value = value !== undefined ? value : argv[++i];
+					if (value === undefined) fail('--reason requires a value');
+					flags.reason = value;
 					break;
 				case 'limit':
 					value = value !== undefined ? value : argv[++i];
@@ -715,14 +736,16 @@ function redirectFor(login) {
 
 const say = (line) => process.stderr.write(line + '\n');
 
+/** Only for a person at a terminal who did not pass --no-browser. */
+function canOpenBrowser(flags) {
+	return !flags.noBrowser && process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY;
+}
+
 async function loginCommand(flags) {
 	const token = await deviceLogin(flags.host, {
 		ua: UA,
 		say,
-		open:
-			flags.noBrowser || !process.stdin.isTTY || !process.stdout.isTTY || !process.stderr.isTTY
-				? undefined
-				: openBrowser
+		open: canOpenBrowser(flags) ? openBrowser : undefined
 	});
 	saveToken(flags.host, token);
 	const me = await whoami(flags.host, token, UA).catch(() => null);
@@ -837,6 +860,34 @@ async function listCommand(flags) {
 	if (result.nextCursor) say('More pastes on the server: add --all to list them all.');
 }
 
+/** Opens the report form. SECURITY: never posts anything; a person must send the report. */
+async function reportCommand(ref, flags) {
+	const { host, id } = pasteTarget(ref, flags.host);
+	const reasons = await fetchReasons({ host, ua: UA });
+	const choices = reasons.join(', ');
+	let reason;
+	if (flags.reason !== undefined) {
+		reason = matchReason(flags.reason, reasons);
+		if (!reason)
+			fail(`unknown --reason ${JSON.stringify(shownFlag(flags.reason))}; use one of: ${choices}`);
+	} else {
+		if (!process.stdin.isTTY || !process.stderr.isTTY) {
+			fail(`report needs --reason when it is not run in a terminal; use one of: ${choices}`);
+		}
+		reason = await askReason(reasons);
+		if (!reason) fail('no reason given; nothing was opened');
+	}
+	const url = reportUrl(host, id, reason);
+	if (flags.json) {
+		process.stdout.write(JSON.stringify({ url, id, host, reason, submitted: false }) + '\n');
+		return;
+	}
+	process.stdout.write(url + '\n');
+	say('Not sent yet. Check the report on that page and submit it there.');
+	if (reason !== 'child_abuse') say('The key is not included, so describe there what you saw.');
+	if (canOpenBrowser(flags)) openBrowser(url);
+}
+
 const ACCOUNT_COMMANDS = { login: loginCommand, whoami: whoamiCommand, logout: logoutCommand };
 
 async function main() {
@@ -877,6 +928,12 @@ async function main() {
 	if (positionals[0] === 'delete') {
 		if (positionals.length !== 2) fail('usage: cloakbin delete <url-or-id> [--yes]');
 		await deleteCommand(positionals[1], flags);
+		return;
+	}
+
+	if (positionals[0] === 'report') {
+		if (positionals.length !== 2) fail('usage: cloakbin report <url-or-id> [--reason <reason>]');
+		await reportCommand(positionals[1], flags);
 		return;
 	}
 

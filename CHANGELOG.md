@@ -8,6 +8,10 @@ All notable changes to CloakBin are documented here. Format based on
 
 ### Added
 
+- CLI: `cloakbin report <link|id> [--reason <reason>]` opens the server's report form with the
+  paste and the reason filled in. It removes the `#key` first and never sends a report itself;
+  a person submits the form. `--json` prints the address for scripts. On a server without a
+  report form it says so.
 - CLI 0.2.0: `cloakbin list` and `cloakbin delete <link|id>`. `list` prints your pastes
   (id, created, expires, size, flags) or JSON with `--json`, one page or `--all`. `delete`
   takes a full link or an id, removes the `#key` locally so it is never sent, and asks
