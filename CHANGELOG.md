@@ -8,6 +8,21 @@ All notable changes to CloakBin are documented here. Format based on
 
 ### Added
 
+- CLI 0.3.0: `cloakbin report <link|id> [--reason <reason>]` opens the server's report form with the
+  paste and the reason filled in. It removes the `#key` first and never sends a report itself;
+  a person submits the form. `--json` prints the address for scripts. On a server without a
+  report form it says so.
+- CLI 0.2.0: `cloakbin list` and `cloakbin delete <link|id>`. `list` prints your pastes
+  (id, created, expires, size, flags) or JSON with `--json`, one page or `--all`. `delete`
+  takes a full link or an id, removes the `#key` locally so it is never sent, and asks
+  first in a terminal; scripts must pass `--yes`. Both need `cloakbin login`.
+- Members can list and delete their own pastes. Pastes created while signed in record
+  their owner. `DELETE /api/paste/[id]` deletes your own paste (403 for anyone else's,
+  and for pastes made without a login). `GET /api/cli/pastes` lists your unexpired
+  pastes, newest first, as metadata only, with cursor paging. Both accept the session
+  cookie or the same token as `Authorization: Bearer`, which is honoured only on the
+  paste routes and never grants admin rights. Database adapters gain
+  `listPastesByOwner`.
 - Burn-after-read pastes now need the key to burn (#263). The creator stores a hash of
   a proof derived from the key, and `POST /api/paste/[id]/burn` checks it, so knowing the
   paste ID is no longer enough to destroy a link paste. A wrong key or password keeps

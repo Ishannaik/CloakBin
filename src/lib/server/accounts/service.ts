@@ -133,12 +133,26 @@ export async function resolveSession(
 	store: AccountStore,
 	token: string
 ): Promise<SessionUser | null> {
+	const user = await checkSession(store, token);
+	return user === 'unavailable' ? null : user;
+}
+
+/**
+ * Like resolveSession, but 'unavailable' when the store could not answer, so a caller can
+ * tell an outage apart from a token that is unknown or ended.
+ */
+export async function checkSession(
+	store: AccountStore,
+	token: string
+): Promise<SessionUser | null | 'unavailable'> {
 	// Tokens are 43 base64url chars; reject junk before touching the store.
 	if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
 	const session = await store.getSession(hashToken(token));
-	if (!session.success || !session.data) return null;
+	if (!session.success) return 'unavailable';
+	if (!session.data) return null;
 	const user = await store.getUserById(session.data.userId);
-	if (!user.success || !user.data) return null;
+	if (!user.success) return 'unavailable';
+	if (!user.data) return null;
 	return { id: user.data.id, username: user.data.username };
 }
 

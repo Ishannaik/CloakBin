@@ -1,7 +1,7 @@
 # API documentation
 
-This document describes the HTTP API endpoints for creating, retrieving, and
-burning encrypted pastes.
+This document describes the HTTP API endpoints for creating, retrieving,
+burning, listing and deleting encrypted pastes.
 
 Rate limits below are per client IP and are the defaults. A self-hosted instance
 can change them with the `RATE_LIMIT_*` variables named in each section (see
@@ -222,6 +222,125 @@ Errors are returned as JSON objects with an `error` field:
 curl -X POST https://oss.cloakbin.com/api/paste/<id>/burn \
 	-H 'Content-Type: application/json' \
 	-d '{"access": "<base64url access proof>"}'
+```
+
+## Member tokens
+
+The endpoints below that say "member session" accept either the `cb_session`
+cookie (signed in on the website) or the same session token sent by a client
+such as the CLI:
+
+```
+Authorization: Bearer <token>
+```
+
+The `Authorization` header is read only on `POST /api/paste`,
+`GET /api/paste/[id]`, `POST /api/paste/[id]/burn`, `DELETE /api/paste/[id]` and
+`GET /api/cli/pastes`. Every other route ignores it. A token that matches no
+live session gets 401 on those routes; the request is not served anonymously.
+A token never grants admin rights.
+
+Pastes created by a signed-in member record that member as their owner, so
+they can list and delete them later. Pastes created anonymously or by the admin
+have no owner. The owner is never returned by `GET /api/paste/[id]`.
+
+## DELETE `/api/paste/[id]`
+
+Deletes one of your own pastes. Needs a member session. The admin panel is the
+only way to delete someone else's paste.
+
+### Request body
+
+There is no request body.
+
+### Response body
+
+**200 OK**
+
+```json
+{ "success": true }
+```
+
+### Error codes
+
+| Code | Error body                                                |
+| ---- | --------------------------------------------------------- |
+| 400  | `{"error": "Invalid paste ID"}`                           |
+| 401  | `{"error": "Not signed in"}`                              |
+| 403  | `{"error": "You can only delete your own pastes"}`        |
+| 404  | `{"error": "Paste not found"}`                            |
+| 429  | `{"error": "Too many requests", "retryAfter": <seconds>}` |
+| 500  | `{"error": "Internal server error"}`                      |
+
+A paste created without a login has no owner, so it gets 403.
+
+### Rate limits
+
+- 100 requests per minute by default (the default bucket, `RATE_LIMIT_DEFAULT_PER_MIN`).
+
+### curl example
+
+```bash
+curl -X DELETE -H "Authorization: Bearer <token>" \
+  https://oss.cloakbin.com/api/paste/<id>
+```
+
+## GET `/api/cli/pastes`
+
+Lists your own unexpired pastes, newest first. Needs a member session. The
+response holds metadata only: no content, ciphertext, salt or key.
+
+### Query parameters
+
+| Name     | Description                                              |
+| -------- | -------------------------------------------------------- |
+| `limit`  | Page size, 1 to 100. Default 50. Larger values give 100. |
+| `cursor` | The `nextCursor` of the previous page. Opaque.           |
+
+### Response body
+
+**200 OK**
+
+```json
+{
+	"pastes": [
+		{
+			"id": "string",
+			"customUrl": null,
+			"createdAt": "YYYY-MM-DDTHH:mm:ss.sssZ",
+			"expiresAt": "YYYY-MM-DDTHH:mm:ss.sssZ",
+			"size": "number (bytes of stored ciphertext)",
+			"language": "string",
+			"burnAfterRead": "boolean",
+			"hasPassword": "boolean"
+		}
+	],
+	"nextCursor": "string, or null on the last page"
+}
+```
+
+`customUrl` is always `null` on a self-hosted instance. The response carries
+`Cache-Control: private, no-store`.
+
+### Error codes
+
+| Code | Error body                                                |
+| ---- | --------------------------------------------------------- |
+| 400  | `{"error": "limit must be a number from 1 to 100"}`       |
+| 400  | `{"error": "Invalid cursor"}`                             |
+| 401  | `{"error": "Not signed in"}`                              |
+| 429  | `{"error": "Too many requests", "retryAfter": <seconds>}` |
+| 500  | `{"error": "Internal server error"}`                      |
+
+### Rate limits
+
+- 100 requests per minute by default (the default bucket, `RATE_LIMIT_DEFAULT_PER_MIN`).
+
+### curl example
+
+```bash
+curl -H "Authorization: Bearer <token>" \
+  "https://oss.cloakbin.com/api/cli/pastes?limit=20"
 ```
 
 ## GET `/api/config`
