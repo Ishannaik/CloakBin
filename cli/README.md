@@ -184,7 +184,7 @@ args = ["-y", "cloakbin", "mcp"]
 startup_timeout_sec = 60
 ```
 
-Codex waits 10 seconds for a server by default. The first start downloads the package, so the longer limit helps on a slow connection.
+Codex waits 10 seconds for a server by default. The first start downloads the package, so the longer limit helps on a slow connection. If `share_file` says a file is outside its folders, add `"--dir", "/path/to/project"` to `args`.
 
 ### Tools
 

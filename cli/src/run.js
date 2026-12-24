@@ -161,7 +161,7 @@ export async function main(flags, { fetchPlaintext }) {
 			values.set(name, envValue(name, await read(link, false)));
 		} catch (err) {
 			if (err.code !== 'BURN_CONSENT') {
-				throw new Error(`${name}: ${err.message}; the command was not started`);
+				throw new Error(`${name}: ${err.message}; the command was not started`, { cause: err });
 			}
 			burnLinks.push({ name, link });
 		}
@@ -177,7 +177,7 @@ export async function main(flags, { fetchPlaintext }) {
 		try {
 			bytes = await read(link, true);
 		} catch (err) {
-			throw new Error(`${name}: ${err.message}; the command was not started`);
+			throw new Error(`${name}: ${err.message}; the command was not started`, { cause: err });
 		}
 		process.stderr.write(
 			`cloakbin: ${name} came from a burn-after-read link, which is now deleted. Running this again will fail.\n`
