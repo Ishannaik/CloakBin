@@ -137,23 +137,77 @@ Redaction is a safety net, not a guarantee. It only catches the exact value. A p
 
 ## MCP server (`mcp`)
 
-`cloakbin mcp` runs an [MCP](https://modelcontextprotocol.io) server over stdio, so MCP clients can create and read pastes. Encryption and decryption still happen on your machine; the paste server sees only ciphertext. Needs Node.js 20 or newer (the other commands still run on Node 18).
+`cloakbin mcp` runs an [MCP](https://modelcontextprotocol.io) server on your machine, over stdio. Coding agents such as Claude Code, Cursor and Codex can then share a log, file or text as a private link, and read a link you give them. Encryption and decryption happen on your machine. The paste server sees only ciphertext.
+
+> **Not in the published package yet.** `mcp` needs the first npm release after 0.3.0. Until then the commands below fail, because `npx` installs a version without it.
+
+Needs Node.js 20 or newer. The other commands still run on Node 18.
+
+### Claude Code
+
+```bash
+claude mcp add --transport stdio --scope user cloakbin -- npx -y cloakbin mcp
+```
+
+`--scope user` turns it on in all your projects. Check it with `claude mcp list`.
+
+### Cursor
+
+Put this in `.cursor/mcp.json` in your project:
 
 ```json
 {
 	"mcpServers": {
-		"cloakbin": { "command": "npx", "args": ["-y", "cloakbin", "mcp"] }
+		"cloakbin": {
+			"type": "stdio",
+			"command": "npx",
+			"args": ["-y", "cloakbin", "mcp", "--dir", "${workspaceFolder}"]
+		}
 	}
 }
 ```
 
-| Tool                 | Input                                                        | Result                                                                                                                     |
-| -------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `create_paste`       | `content`, optional `language`, `expiry`, `burn`, `password` | The share link. Config `burn` and `expiry` apply as defaults                                                               |
-| `create_secret_link` | `content`, optional `expiry` (default `1h`), `password`      | A burn-after-read link. Its description tells the client not to repeat the secret                                          |
-| `read_paste`         | `link`, optional `password`, `burn`                          | The text. Burn pastes are read only with `burn: true`. Binary pastes are refused (a burn paste is already deleted by then) |
+For every project, use `~/.cursor/mcp.json` instead and replace `${workspaceFolder}` with the full path of the folder you want to share from.
 
-The host follows the same rules as the CLI (`--host` > `CLOAKBIN_HOST` > config `host` > `https://cloakbin.com`), and your saved login is used unless you pass `--anon`. There is no tool that runs commands or touches files. Text a client reads with `read_paste` enters its context, so use `run` or `get --save` for secrets the client should not see.
+### Codex
+
+```bash
+codex mcp add cloakbin -- npx -y cloakbin mcp
+```
+
+Or in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.cloakbin]
+command = "npx"
+args = ["-y", "cloakbin", "mcp"]
+startup_timeout_sec = 60
+```
+
+Codex waits 10 seconds for a server by default. The first start downloads the package, so the longer limit helps on a slow connection.
+
+### Tools
+
+| Tool                 | Input                                                        | Result                                                                                        |
+| -------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `create_paste`       | `content`, optional `language`, `expiry`, `burn`, `password` | A share link. Expires in 7 days unless you or your config say otherwise                       |
+| `share_file`         | `path`, optional `language`, `expiry`, `burn`, `password`    | A share link for a text file. The file does not pass through the conversation                 |
+| `create_secret_link` | `content`, optional `expiry` (default `1h`), `password`      | A burn-after-read link for a password, token or key                                           |
+| `read_paste`         | `link`, optional `password`, `burn`                          | The text. Text over 20,000 characters and binary data go to a private file in the temp folder |
+
+Anyone with a link can read the paste, because the link holds the key. With a password, the link has no key and the reader needs the password.
+
+### What it will not do
+
+- **Share credential files.** `share_file` refuses `.env` files, private keys, `.npmrc`, `.ssh`, `.aws` and similar, also through a symlink. `share_file` and `create_paste` refuse text that contains a known kind of credential, such as a private key or a GitHub token. The check cannot find every secret, so look at what you share. To share such a file yourself, run `cloakbin <file> --burn --expiry 1h`.
+- **Read any file.** `share_file` reads only from the folder the server starts in and the temp folder. If a client starts it in your home folder, only the temp folder is allowed. Use `--dir <folder>` (repeatable) to choose the folders.
+- **Delete a burn-after-read paste by surprise.** `read_paste` refuses it until it is called again with `burn: true`.
+- **Open links to any server.** `read_paste` contacts only your configured server and cloakbin.com.
+- **Log links or run commands.**
+
+Text in a paste is written by someone else. `read_paste` marks it as untrusted data, but keep your client's approval prompts on.
+
+The host follows the same rules as the CLI (`--host` > `CLOAKBIN_HOST` > config `host` > `https://cloakbin.com`). Your saved login is used unless you add `--anon`. Text a client reads or sends enters its conversation, so use `run` or `get --save` for secrets it should not see.
 
 ## Flags
 

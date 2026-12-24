@@ -105,7 +105,7 @@ Usage:
                                    send it there; the CLI never does. The #key stays here
   cloakbin run --env NAME=<link> [--env ...] [flags] -- <command> [args...]
                                    Run a command with pastes as env vars (see README)
-  cloakbin mcp [--host <url>] [--anon]
+  cloakbin mcp [--host <url>] [--dir <folder>] [--anon]
                                    MCP server over stdio (Node 20+)
 
 Flags:

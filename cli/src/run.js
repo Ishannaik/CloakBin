@@ -81,8 +81,8 @@ export function parseArgs(args) {
 			default:
 				throw new Error(
 					arg.startsWith('-')
-						? `unknown run flag ${name}`
-						: `put the command after --: cloakbin run --env NAME=<link> -- ${arg}`
+						? `unknown run flag ${name.split('#')[0]}`
+						: `put the command after --: cloakbin run --env NAME=<link> -- ${arg.split('#')[0]}`
 				);
 		}
 	}
