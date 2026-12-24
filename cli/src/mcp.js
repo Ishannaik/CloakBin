@@ -143,7 +143,7 @@ export async function main(flags, { config, createPaste, fetchPlaintext, VERSION
 	const roots = allowedDirs(flags.dirs);
 
 	const create = async ({ bytes, language, expiry, burn, password }) => {
-		const receipt = await createPaste(bytes, {
+		const options = {
 			host: flags.host,
 			anon: flags.anon,
 			expiry,
@@ -151,14 +151,19 @@ export async function main(flags, { config, createPaste, fetchPlaintext, VERSION
 			password: password ?? null,
 			lang: language ?? null,
 			json: true // keeps createPaste quiet
-		});
+		};
+		const receipt = await createPaste(bytes, options);
 		const lines = [
 			receipt.url,
 			password
 				? 'The reader also needs the password. Send it separately from the link.'
 				: 'Anyone with this link can read the paste.'
 		];
-		if (receipt.expiresAt) lines.push(`Expires: ${receipt.expiresAt}`);
+		// createPaste rounds options.expiry up to a value the server allows. Not every server
+		// sends the exact time back.
+		lines.push(
+			receipt.expiresAt ? `Expires: ${receipt.expiresAt}` : `Expires in ${options.expiry}`
+		);
 		if (receipt.burn) {
 			lines.push('Deleted after the first read. Do not open it to check it: that uses it up.');
 		}

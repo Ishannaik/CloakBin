@@ -5,7 +5,7 @@
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 
-export async function startFakeServer() {
+export async function startFakeServer({ sendExpiresAt = true } = {}) {
 	const pastes = new Map();
 	const stats = { burns: 0, gets: 0 };
 	const server = createServer((req, res) => {
@@ -28,7 +28,7 @@ export async function startFakeServer() {
 					expiry: p.expiry,
 					language: p.language ?? null
 				});
-				return send(201, { id, expiresAt: '2030-01-01T00:00:00.000Z' });
+				return send(201, sendExpiresAt ? { id, expiresAt: '2030-01-01T00:00:00.000Z' } : { id });
 			}
 			const [, , , id, action] = req.url.split('/');
 			const paste = pastes.get(id);

@@ -25,7 +25,8 @@ const cli = fileURLToPath(new URL('../bin/cloakbin.js', import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'cloakbin-mcp-'));
 const project = mkdtempSync(join(tmpdir(), 'cloakbin-mcp-project-'));
 const secret = `test-only-${randomBytes(16).toString('hex')}`;
-const fake = await startFakeServer();
+// cloakbin.com does not send expiresAt, so the result must say the expiry without it.
+const fake = await startFakeServer({ sendExpiresAt: false });
 let passed = 0;
 let failed = 0;
 
@@ -225,9 +226,10 @@ try {
 		const log = join(project, 'build.log');
 		const body = `${secret}\n`.repeat(2000);
 		writeFileSync(log, body);
-		const created = await call(mcp, 'share_file', { path: log, expiry: '1h' });
+		const created = await call(mcp, 'share_file', { path: log, expiry: '30m' });
 		const link = linkOf(created);
 		assert.equal(storedAt(link).expiry, '1h');
+		assert.match(textOf(created), /Expires in 1h/);
 		assert.equal(textOf(created).includes(secret), false);
 		const file = savedPath(await call(mcp, 'read_paste', { link }));
 		assert.equal(readFileSync(file, 'utf8'), body);
