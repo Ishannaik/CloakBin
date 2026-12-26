@@ -67,12 +67,54 @@ const SECRET_FORMATS = [
 	[
 		'a URL with a password',
 		/\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/'"]{0,128}:[^\s:@/'"*$<{]{3,256}@/i
-	],
-	[
-		'a secret value',
-		/(?:^|\s)[A-Z0-9_]{0,40}(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|ACCESS_KEY|PRIVATE_KEY)[A-Z0-9_]{0,40}[ \t]{0,4}=[ \t]{0,4}["']?(?!process\.|os\.|import\.|env\.|your|example|changeme|xxx)[^\s"'$<>*()[\]{};]{8,512}["']?(?=\s|$)/
 	]
 ];
+
+// NAME=value. Only the name is matched here; isSecretValue decides about the value.
+const ASSIGNMENT =
+	/(?:^|[\s;&?,"'])([A-Za-z0-9_-]{0,40}(?:secret|token|password|passwd|api[_-]?key|access[_-]?key|private[_-]?key)[A-Za-z0-9_-]{0,40})([ \t]{0,4}=[ \t]{0,4})(?:"([^"\n]{8,512})"|'([^'\n]{8,512})'|([^\s"'=][^\s"']{7,511}))/gi;
+// Names that describe a secret but do not hold it.
+const NOT_THE_SECRET =
+	/[_-](?:file|path|dir|url|uri|name|type|count|limit|length|ttl|expiry|expires|expires_in|endpoint)$/i;
+// In lower case only names that are clearly credentials: next_page_token=... is normal in logs.
+const LOWER_CASE_NAME =
+	/(?:^|[_-])(?:password|passwd|api[_-]?key)$|^(?:token|secret)$|(?:^|[_-])(?:client|app)[_-]?secret$|(?:^|[_-])(?:access|auth|refresh|bearer|api)[_-]?token$/i;
+const TEMPLATE = /^[$<*[{%(]/;
+// The whole value is words, such as YOUR_API_KEY or changeme.
+const PLACEHOLDER =
+	/^(?:your|example|sample|dummy|change|replace|insert|placeholder|redacted|xxx)[-_. a-z]*$/i;
+// A call such as getKey(), or a path such as config.db.password.
+const CODE = /^(?:[\w$]+[?!]?\.)*[A-Za-z_$][\w$]*\(|^(?:[A-Za-z_$][\w$]*[?!]?\.)+[A-Za-z_$][\w$]*$/;
+
+function isSecretValue(name, equals, quoted, bare) {
+	if (NOT_THE_SECRET.test(name)) return false;
+	// Unquoted, a trailing separator belongs to the text around the value.
+	const value = quoted ?? bare.split('&')[0].replace(/[),;]+$/, '');
+	if (value.length < 8 || TEMPLATE.test(value) || PLACEHOLDER.test(value)) return false;
+	if (quoted === undefined && CODE.test(bare.replace(/[),;]+$/, ''))) return false;
+	// MAX_TOKENS=100000000 is a number, but a password can be one too.
+	if (/^\d+$/.test(value) && !/passw(?:or)?d$/i.test(name)) return false;
+	if (/^[A-Z0-9_]+$/.test(name)) return true;
+	// Code and prose use lower-case names, so ask for more: no spaces, letters and a digit.
+	return (
+		LOWER_CASE_NAME.test(name) &&
+		(quoted !== undefined || equals === '=') &&
+		/\d/.test(value) &&
+		/[A-Za-z]/.test(value)
+	);
+}
+
+function findAssignment(text) {
+	ASSIGNMENT.lastIndex = 0;
+	for (let m = ASSIGNMENT.exec(text); m; m = ASSIGNMENT.exec(text)) {
+		const [whole, name, equals, double, single, bare] = m;
+		const nameAt = m.index + whole.indexOf(name);
+		if (isSecretValue(name, equals, double ?? single, bare)) return nameAt;
+		// Go on inside this value: TOKEN_TYPE=x;API_KEY=... holds a second assignment.
+		ASSIGNMENT.lastIndex = nameAt + name.length + equals.length;
+	}
+	return -1;
+}
 
 /**
  * The first known secret format in a text. Never returns the value itself.
@@ -80,13 +122,10 @@ const SECRET_FORMATS = [
  * @returns {{ kind: string, line: number } | null}
  */
 export function findSecret(text) {
+	const found = SECRET_FORMATS.map(([kind, re]) => ({ kind, at: text.search(re) }));
+	found.push({ kind: 'a secret value', at: findAssignment(text) });
 	let first = null;
-	for (const [kind, re] of SECRET_FORMATS) {
-		const at = text.search(re);
-		if (at !== -1 && (first === null || at < first.at)) first = { kind, at };
-	}
+	for (const f of found) if (f.at !== -1 && (first === null || f.at < first.at)) first = f;
 	if (!first) return null;
-	// A match may start with the newline before the value.
-	const start = first.at + (/\s/.test(text[first.at]) ? 1 : 0);
-	return { kind: first.kind, line: text.slice(0, start).split('\n').length };
+	return { kind: first.kind, line: text.slice(0, first.at).split('\n').length };
 }

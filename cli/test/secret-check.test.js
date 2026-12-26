@@ -45,10 +45,19 @@ const secrets = [
 	['a Stripe live key', `sk_${'live_'}${abc.slice(0, 24)}`],
 	['an npm token', `npm${'_'}${abc.slice(0, 36)}`],
 	['a URL with a password', `postgres://app:${abc.slice(0, 12)}@db.internal/app`],
-	['a secret value', `export DB_PASSWORD="${abc.slice(0, 12)}"`]
+	['a secret value', `export DB_PASSWORD="${abc.slice(0, 12)}"`],
+	['a secret value', `API_TOKEN=abc$def${'12345xyz'}`],
+	['a secret value', `TOKEN=xk9*Lm2p${'Q7rT'}`],
+	['a secret value', `DB_PASSWORD="ab(c)9${'d[e]f;g'}"`],
+	['a secret value', `PASSWORD=Example-${'9f8e7d6c'}`],
+	['a secret value', `PASSWORD=example-Prod-${'9f8e7d6c'}`],
+	['a secret value', `PASSWORD=${'20394857'}`],
+	['a secret value', `GET /cb?access_token=${abc.slice(0, 20)}&x=1`],
+	['a secret value', `connecting with password=${abc.slice(0, 10)}`],
+	['a secret value', `FOO=bar;API_KEY=${abc.slice(0, 12)}`]
 ];
 for (const [kind, value] of secrets) {
-	assert.deepEqual(findSecret(`first line\n${value}\n`), { kind, line: 2 }, kind);
+	assert.deepEqual(findSecret(`first line\n${value}\n`), { kind, line: 2 }, value);
 	passed++;
 }
 const plainTexts = [
@@ -58,14 +67,44 @@ const plainTexts = [
 	'TOKEN=$GITHUB_TOKEN',
 	'postgres://app:***@db/app',
 	'https://github.com/a/b/commit/' + 'ab12'.repeat(10),
-	'tokens used: 12345678901'
+	'tokens used: 12345678901',
+	'TOKEN=${TOKEN}',
+	'API_KEY=<your key here>',
+	'PASSWORD="********"',
+	'SECRET_KEY=[REDACTED]',
+	'API_KEY=YOUR_API_KEY',
+	'MAX_TOKENS=100000000 total_tokens=12345678901',
+	'PASSWORD_FILE=/run/secrets/db_password',
+	'TOKEN_URL=https://login.example.com/oauth2/v2',
+	'const API_KEY = getApiKey(config);',
+	'const token = await fetchToken2(user1);',
+	'<Form token={props.token1234} />',
+	'token=props.session1.token',
+	'next_page_token=CAUQAA12345xyz',
+	'password=correct-horse is not checked',
+	'client.connect(password=config.db1.password)',
+	'if (password === expected1234) return;'
 ];
 for (const text of plainTexts) {
 	assert.equal(findSecret(text), null, text);
 	passed++;
 }
 
-for (const unit of ['a', 'A', 'a.', 'A_', 'a:', 'a://', ' ', 'sk-', 'TOKEN=', 'x\n']) {
+for (const unit of [
+	'a',
+	'A',
+	'a.',
+	'A_',
+	'a:',
+	'a://',
+	' ',
+	'sk-',
+	'TOKEN=',
+	'x\n',
+	'token=a.b ',
+	'token_',
+	' token= '
+]) {
 	const text = unit.repeat(Math.ceil(2_000_000 / unit.length));
 	const start = performance.now();
 	findSecret(text);

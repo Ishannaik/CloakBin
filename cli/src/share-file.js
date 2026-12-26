@@ -8,6 +8,7 @@ import {
 	constants,
 	fstatSync,
 	openSync,
+	readlinkSync,
 	readSync,
 	realpathSync,
 	statSync
@@ -97,6 +98,25 @@ export function readShareableFile(path, roots) {
 	return { bytes: text.bytes, realPath };
 }
 
+/**
+ * The path of the file that is open now, which can differ from the path that was checked if
+ * something replaced the file or a parent folder in between.
+ *
+ * SECURITY: Linux tells us the path of the open file itself, so nothing can change under this
+ * check. Node has no such call on other systems. There, the path is resolved again and must lead
+ * to the same file. That stops a single swap, but not a process that swaps a folder several
+ * times at exactly the right moments.
+ * Not covered on any system: a hard link in the project to a file elsewhere. It is a normal
+ * file with a second name, so only the checks of its name and content apply.
+ */
+function openedPath(fd, realPath) {
+	if (process.platform === 'linux') return readlinkSync(`/proc/self/fd/${fd}`);
+	const opened = fstatSync(fd, { bigint: true });
+	const now = realpathSync(realPath);
+	const named = statSync(now, { bigint: true });
+	return opened.dev === named.dev && opened.ino === named.ino ? now : null;
+}
+
 function readText(realPath, shownPath) {
 	let fd;
 	try {
@@ -106,6 +126,15 @@ function readText(realPath, shownPath) {
 		throw new Error(`cannot read file: ${shownPath} (${err.code})`, { cause: err });
 	}
 	try {
+		let opened = null;
+		try {
+			opened = openedPath(fd, realPath);
+		} catch {
+			/* cannot tell, so refuse below */
+		}
+		if (opened !== realPath) {
+			throw new Error(`not shared: the file changed while it was being read: ${shownPath}`);
+		}
 		const stat = fstatSync(fd);
 		if (!stat.isFile()) throw new Error(`not a regular file: ${shownPath}`);
 		if (stat.size === 0) throw new Error(`file is empty: ${shownPath}`);
