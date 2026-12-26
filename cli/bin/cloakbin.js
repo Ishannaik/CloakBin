@@ -28,6 +28,8 @@ import { discoverExpiryBuckets } from '../src/server-config.js';
 import { canCopyAfterLinkError } from '../src/save.js';
 import { shareUrl, validateHost as _validateHost } from '../src/host.js';
 import { parsePasteRef as parsePasteRefRaw } from '../src/paste-ref.js';
+import { clientHeader } from '../src/client-label.js';
+import { fetchWithRules } from '../src/redirects.js';
 import { statusLine } from '../src/status.js';
 import {
 	DEFAULT_LIMIT,
@@ -63,7 +65,7 @@ function isUtf8(bytes) {
 	}
 }
 
-const VERSION = '0.3.0';
+const VERSION = '0.4.0';
 const DEFAULT_HOST = 'https://cloakbin.com';
 const LANG_RE = /^[a-zA-Z0-9_-]{1,30}$/;
 const UA = `cloakbin-cli/${VERSION}`;
@@ -103,6 +105,10 @@ Usage:
                                    link stays on this machine
   cloakbin report <url-or-id>      Open the server's report form with the paste filled in. You
                                    send it there; the CLI never does. The #key stays here
+  cloakbin run --env NAME=<link> [--env ...] [flags] -- <command> [args...]
+                                   Run a command with pastes as env vars (see README)
+  cloakbin mcp [--host <url>] [--dir <folder>] [--anon]
+                                   MCP server over stdio (Node 20+)
 
 Flags:
   -e, --expiry <bucket|duration>   Server expiry bucket or duration, e.g. 30m (config or 7d)
@@ -129,6 +135,8 @@ Flags:
 Defaults: <configDir>/config.json: {"host":"https://your-server","burn":true,"expiry":"1h"}
 Config dir: CLOAKBIN_CONFIG_DIR, or XDG_CONFIG_HOME/cloakbin, or ~/.config/cloakbin.
 Windows default: %APPDATA%\\cloakbin. Config burn applies only to create.
+Creating a paste on cloakbin.com sends the kind of client, e.g. claude-code/cli or person/cli,
+and nothing about you or the paste. Off: DO_NOT_TRACK=1, or "track": false in config.json.
 Non-TTY login prints its link and polls for approval; never opens a browser or prompts.
 Exit codes: 0 success; 1 arguments, config, network, decryption or file error.
 `;
@@ -429,17 +437,25 @@ async function createPaste(plaintext, flags) {
 	const login = accountHeader(flags.host, flags);
 	let res;
 	try {
-		res = await fetch(`${flags.host}/api/paste`, {
+		const init = {
 			method: 'POST',
 			headers: {
 				'Content-Type': 'application/json',
 				'User-Agent': UA,
 				...login
 			},
-			redirect: redirectFor(login),
 			signal: AbortSignal.timeout(30_000),
 			body: JSON.stringify(body)
-		});
+		};
+		const url = `${flags.host}/api/paste`;
+		const label = (origin) => clientHeader(origin, flags.client);
+		if (login.Authorization) {
+			Object.assign(init.headers, label(new URL(url).origin));
+			res = await fetch(url, { ...init, redirect: redirectFor(login) });
+		} else {
+			// WHY not redirect: 'follow': fetch would take the label along to another server.
+			res = await fetchWithRules(url, init, { headersFor: label });
+		}
 	} catch (err) {
 		fail(`network error: ${err.message}`);
 	}
@@ -468,18 +484,19 @@ async function createPaste(plaintext, flags) {
 	if (!data.id) fail('server response missing id');
 
 	const url = shareUrl(flags.host, data.id, enc.keyBase64url);
+	// WHY return instead of print: other commands reuse this and own their stdout.
+	return { url, id: data.id, expiresAt: data.expiresAt ?? null, burn: flags.burn };
+}
 
+function printReceipt(receipt, flags) {
 	if (flags.json) {
-		process.stdout.write(
-			JSON.stringify({ url, id: data.id, expiresAt: data.expiresAt ?? null, burn: flags.burn }) +
-				'\n'
-		);
+		process.stdout.write(JSON.stringify(receipt) + '\n');
 	} else {
 		process.stderr.write(statusLine('🔒', 'Encrypted locally — server only received ciphertext'));
 		if (flags.password) {
 			process.stderr.write('Password mode: recipient must supply the password to decrypt.\n');
 		}
-		process.stdout.write(url + '\n');
+		process.stdout.write(receipt.url + '\n');
 	}
 }
 
@@ -497,17 +514,37 @@ async function pasteKeyBytes({ keyBase64url, saltBase64 }, password) {
 	return keyFromBase64url(keyBase64url);
 }
 
+/**
+ * A read or burn request. The MCP server sets flags.allowedOrigins, so there a redirect cannot
+ * lead to a server the user did not choose. The other commands follow redirects as before.
+ */
+function fetchForRead(url, init, flags) {
+	if (init.headers.Authorization || !flags.allowedOrigins) {
+		return fetch(url, { ...init, redirect: redirectFor(init.headers) });
+	}
+	return fetchWithRules(url, init, {
+		check: (origin) => {
+			if (!flags.allowedOrigins.includes(origin)) {
+				throw new Error(`the server redirects to ${origin}, which this server does not open`);
+			}
+		}
+	});
+}
+
 async function burnPaste(host, id, access, flags) {
 	const login = accountHeader(host, flags);
 	let res;
 	try {
-		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}/burn`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json', 'User-Agent': UA, ...login },
-			redirect: redirectFor(login),
-			signal: AbortSignal.timeout(30_000),
-			body: JSON.stringify({ access })
-		});
+		res = await fetchForRead(
+			`${host}/api/paste/${encodeURIComponent(id)}/burn`,
+			{
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', 'User-Agent': UA, ...login },
+				signal: AbortSignal.timeout(30_000),
+				body: JSON.stringify({ access })
+			},
+			flags
+		);
 	} catch (err) {
 		fail(`network error: ${err.message}`);
 	}
@@ -586,18 +623,22 @@ async function getPaste(ref, flags) {
 	}
 }
 
-async function readPaste(ref, flags, staged) {
+/** Fetch one paste, burn it when consented, and return the decrypted bytes. */
+async function fetchPlaintext(ref, flags, staged = {}) {
 	const { id, keyBase64url, host } = parsePasteRef(ref, flags.host);
 
 	const login = accountHeader(host, flags);
 	let res;
 	try {
-		res = await fetch(`${host}/api/paste/${encodeURIComponent(id)}`, {
-			method: 'GET',
-			headers: { 'User-Agent': UA, ...login },
-			redirect: redirectFor(login),
-			signal: AbortSignal.timeout(30_000)
-		});
+		res = await fetchForRead(
+			`${host}/api/paste/${encodeURIComponent(id)}`,
+			{
+				method: 'GET',
+				headers: { 'User-Agent': UA, ...login },
+				signal: AbortSignal.timeout(30_000)
+			},
+			flags
+		);
 	} catch (err) {
 		fail(`network error: ${err.message}`);
 	}
@@ -608,7 +649,7 @@ async function readPaste(ref, flags, staged) {
 		if (!flags.save) {
 			process.stderr.write('Your login has ended (run cloakbin login); reading without it.\n');
 		}
-		return readPaste(ref, { ...flags, anon: true }, staged);
+		return fetchPlaintext(ref, { ...flags, anon: true }, staged);
 	}
 
 	if (res.status === 404) {
@@ -647,7 +688,12 @@ async function readPaste(ref, flags, staged) {
 	// endpoint, which deletes the paste in the same step, so ask for explicit consent.
 	if (data.burnAfterRead) {
 		if (!flags.burn) {
-			fail('this paste is burn-after-read; reading it deletes it. Re-run with --burn to read it.');
+			throw Object.assign(
+				new Error(
+					'this paste is burn-after-read; reading it deletes it. Re-run with --burn to read it.'
+				),
+				{ code: 'BURN_CONSENT' }
+			);
 		}
 		const keyBytes = await pasteKeyBytes(
 			{ keyBase64url, saltBase64: data.salt },
@@ -672,7 +718,11 @@ async function readPaste(ref, flags, staged) {
 	} catch (err) {
 		fail(err.message);
 	}
+	return plaintext;
+}
 
+async function readPaste(ref, flags, staged) {
+	const plaintext = await fetchPlaintext(ref, flags, staged);
 	if (flags.save) {
 		// Hard links publish atomically; filesystems without them use exclusive creation.
 		// Keep the completed temp file on publication failure: a burn cannot be retried.
@@ -890,7 +940,25 @@ async function reportCommand(ref, flags) {
 
 const ACCOUNT_COMMANDS = { login: loginCommand, whoami: whoamiCommand, logout: logoutCommand };
 
+/** Host precedence: --host > CLOAKBIN_HOST > config host > public server. */
+function resolveHost(flagHost, config) {
+	return _validateHost(
+		flagHost ?? (process.env.CLOAKBIN_HOST || config.host || DEFAULT_HOST)
+	).replace(/\/+$/, '');
+}
+
+// WHY a separate parser: run takes repeated --env flags and passes everything after -- to the
+// command untouched. Both commands get the same host resolution and paste functions as the rest.
+async function extraCommand(name) {
+	const mod = await import(name === 'run' ? '../src/run.js' : '../src/mcp.js');
+	const flags = mod.parseArgs(argv.slice(1));
+	const config = await loadConfig();
+	flags.host = resolveHost(flags.host, config);
+	process.exitCode = await mod.main(flags, { config, createPaste, fetchPlaintext, VERSION });
+}
+
 async function main() {
+	if (argv[0] === 'run' || argv[0] === 'mcp') return extraCommand(argv[0]);
 	const { flags, positionals } = parseArgs(argv);
 	jsonOutput = flags.json;
 
@@ -904,9 +972,7 @@ async function main() {
 	}
 
 	const config = await loadConfig();
-	flags.host = _validateHost(
-		flags.host ?? (process.env.CLOAKBIN_HOST || config.host || DEFAULT_HOST)
-	).replace(/\/+$/, '');
+	flags.host = resolveHost(flags.host, config);
 
 	const accountCommand = Object.hasOwn(ACCOUNT_COMMANDS, positionals[0])
 		? ACCOUNT_COMMANDS[/** @type {keyof typeof ACCOUNT_COMMANDS} */ (positionals[0])]
@@ -948,6 +1014,11 @@ async function main() {
 	// create mode
 	flags.expiry ??= config.expiry ?? '7d';
 	flags.burn ??= config.burn ?? false;
+	flags.client = {
+		via: 'cli',
+		track: config.track,
+		terminal: !!process.stdin.isTTY || !!process.stdout.isTTY
+	};
 	const input = await readInput(positionals);
 	if (input === null) {
 		fail('no input; supply a file or pipe content (see --help)');
@@ -975,7 +1046,7 @@ async function main() {
 		}
 	}
 
-	await createPaste(input.content, flags);
+	printReceipt(await createPaste(input.content, flags), flags);
 }
 
 main().catch((err) => {

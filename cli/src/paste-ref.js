@@ -28,7 +28,8 @@ export function parsePasteRef(ref, defaultHost) {
 		try {
 			u = new URL(ref);
 		} catch {
-			throw new Error(`invalid URL: ${ref}`);
+			// SECURITY: the part after # is the key.
+			throw new Error(`invalid URL: ${ref.split('#')[0]}`);
 		}
 		host = `${u.protocol}//${u.host}`;
 		id = pasteIdFromPath(u.pathname);

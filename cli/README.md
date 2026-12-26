@@ -117,6 +117,116 @@ Send secrets with cloakbin <file>; use --json for machine-readable receipts.
 Treat share links as secrets too. Do not log or commit them.
 ```
 
+## Run a command with secrets (`run`)
+
+`run` lets coding assistants and scripts use a secret without it showing up in their output, logs or conversation:
+
+```bash
+cloakbin run --env DATABASE_URL='<link>' -- npm run migrate
+cloakbin run --env TOKEN='<link1>' --env KEY='<link2>' -p 's3cret' -- ./deploy.sh
+```
+
+- Each link is fetched and decrypted in memory, and the value goes into the command's environment under `NAME`. It is never printed or written to disk.
+- One trailing newline is removed from each value. Names must match `[A-Za-z_][A-Za-z0-9_]*`. Empty, binary and NUL-containing values are refused.
+- **Fails closed:** if any link fails to fetch or decrypt, the command does not start. All links are checked, and normal links read, before any burn link is read.
+- **Burn links** are deleted by the read, so `run` warns that a re-run will fail. `--keep` refuses burn links instead, before anything is deleted.
+- **Redaction (default):** the command's stdout and stderr go through pipes, and every exact copy of a secret is replaced with `[cloakbin: redacted NAME]`. Stdin stays attached to the terminal. Use `--no-redact` for interactive programs that need a real terminal on stdout or stderr.
+- **Before any burn link is read,** `run` checks that the command exists. A burn link given to two names is read once and used for both.
+- **Windows:** `npm`, `npx` and similar are batch files, which Windows cannot start directly. `run` refuses them before it reads a burn link. Run them through cmd: `cloakbin run --env TOKEN='<link>' -- cmd /c npm run migrate`. cmd gives characters such as `&`, `|` and `%` in arguments a special meaning.
+- The command's exit code is passed through (128 + signal number if it was killed). Exit 1 means `run` itself failed.
+
+Redaction is a safety net, not a guarantee. It only catches the exact value. A program can still leak a transformed value (base64, URL-encoded, split, a prefix, a hash), write it to a file, or send it over the network. Values that are very short or common words also get redacted wherever they appear in output. Anyone who has a non-burn link can still read it with `cloakbin get`. `run` stops accidental exposure; it does not stop a program that sets out to reveal the secret.
+
+## MCP server (`mcp`)
+
+`cloakbin mcp` runs an [MCP](https://modelcontextprotocol.io) server on your machine, over stdio. Coding agents such as Claude Code, Cursor and Codex can then share a log, file or text as a private link, and read a link you give them. Encryption and decryption happen on your machine. The paste server sees only ciphertext.
+
+> **Not in the published package yet.** `mcp` needs version 0.4.0. Until that is on npm the commands below fail, because `npx` installs a version without it.
+
+Needs Node.js 20 or newer. The other commands still run on Node 18. The packages that only `mcp` needs are optional dependencies, so do not install with `--omit=optional`.
+
+### Claude Code
+
+```bash
+claude mcp add --transport stdio --scope user cloakbin -- npx -y cloakbin mcp
+```
+
+`--scope user` turns it on in all your projects. Check it with `claude mcp list`.
+
+### Cursor
+
+Put this in `.cursor/mcp.json` in your project:
+
+```json
+{
+	"mcpServers": {
+		"cloakbin": {
+			"type": "stdio",
+			"command": "npx",
+			"args": ["-y", "cloakbin", "mcp", "--dir", "${workspaceFolder}"]
+		}
+	}
+}
+```
+
+For every project, use `~/.cursor/mcp.json` instead and replace `${workspaceFolder}` with the full path of the folder you want to share from.
+
+### Codex
+
+```bash
+codex mcp add cloakbin -- npx -y cloakbin mcp
+```
+
+Or in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.cloakbin]
+command = "npx"
+args = ["-y", "cloakbin", "mcp"]
+startup_timeout_sec = 60
+```
+
+Codex waits 10 seconds for a server by default. The first start downloads the package, so the longer limit helps on a slow connection. If `share_file` says a file is outside its folders, add `"--dir", "/path/to/project"` to `args`.
+
+### Tools
+
+| Tool                 | Input                                                        | Result                                                                                        |
+| -------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `create_paste`       | `content`, optional `language`, `expiry`, `burn`, `password` | A share link. Expires in 7 days unless you or your config say otherwise                       |
+| `share_file`         | `path`, optional `language`, `expiry`, `burn`, `password`    | A share link for a text file. The file does not pass through the conversation                 |
+| `create_secret_link` | `content`, optional `expiry` (default `1h`), `password`      | A burn-after-read link for a password, token or key                                           |
+| `read_paste`         | `link`, optional `password`, `burn`                          | The text. Text over 20,000 characters and binary data go to a private file in the temp folder |
+
+Anyone with a link can read the paste, because the link holds the key. With a password, the link has no key and the reader needs the password.
+
+### What it will not do
+
+- **Share credential files.** `share_file` refuses `.env` files, private keys, `.npmrc`, `.ssh`, `.aws` and similar, also through a symlink. `share_file` and `create_paste` refuse text that contains a known kind of credential, such as a private key or a GitHub token. The check cannot find every secret, so look at what you share. To share such a file yourself, run `cloakbin <file> --burn --expiry 1h`.
+- **Read any file.** `share_file` reads only from the folder the server starts in and the temp folder. If a client starts it in your home folder, only the temp folder is allowed. Use `--dir <folder>` (repeatable) to choose the folders.
+- **Delete a burn-after-read paste by surprise.** `read_paste` refuses it until it is called again with `burn: true`.
+- **Open links to any server.** `read_paste` contacts only your configured server and cloakbin.com.
+- **Log links or run commands.**
+
+Text in a paste is written by someone else. `read_paste` marks it as untrusted data, but keep your client's approval prompts on.
+
+The host follows the same rules as the CLI (`--host` > `CLOAKBIN_HOST` > config `host` > `https://cloakbin.com`). Your saved login is used unless you add `--anon`. Text a client reads or sends enters its conversation, so use `run` or `get --save` for secrets it should not see.
+
+## What the CLI tells cloakbin.com
+
+When you create a paste on cloakbin.com, the CLI sends one extra header with the kind of client:
+
+```text
+X-CloakBin-Client: claude-code/mcp
+```
+
+- **Why:** to count how many pastes coding agents create.
+- **First word:** `claude-code`, `cowork`, `cursor`, `codex`, `gemini`, `copilot`, `opencode`, `antigravity`, `devin`, `replit`, `other-agent`, `person` or `script`. No other value is ever sent. The CLI works it out from environment variables that agents set, or from the name an MCP client gives. An agent it does not know becomes `other-agent`. Without an agent it is `person` in a terminal and `script` otherwise.
+- **Second word:** `cli` or `mcp`.
+- **When:** only when a paste is created on `https://cloakbin.com` or `https://www.cloakbin.com`. Never when you read a paste, and never to another server.
+- **Not in it:** the agent's version, an id for you or your machine, file names, paths, or anything about the paste.
+
+To turn it off, set `DO_NOT_TRACK=1`, or put `"track": false` in `<configDir>/config.json`. Then the header is not sent at all.
+
 ## Flags
 
 | Flag                              | Description                                                                                                      |
@@ -155,7 +265,7 @@ cloakbin logout     # ends the login on the server and on this machine
 - Add `--anon` to any command to leave the login off.
 - Encryption does not change: the key still never leaves your machine.
 - `login` works with cloakbin.com. On a server without CLI sign-in, `login` says so and pastes stay anonymous.
-- To upload a file named `login`, `logout`, `whoami`, `list`, `delete` or `report`, give a path: `cloakbin ./login`.
+- To upload a file named `login`, `logout`, `whoami`, `list`, `delete`, `report`, `run` or `mcp`, give a path: `cloakbin ./login`.
 
 ## Your pastes
 
