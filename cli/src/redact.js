@@ -1,7 +1,8 @@
 import { Transform } from 'node:stream';
 
 /**
- * Replace exact secret values in a byte stream with `[cloakbin: redacted NAME]`.
+ * Replace exact secret values in a byte stream with `[cloakbin: redacted NAME]`. Secrets that
+ * overlap in the output become one label, so no part of either is left over.
  *
  * A secret can arrive split across chunks, so the redactor holds back only the trailing bytes
  * that could still be the start of a secret. Other output passes through at once, so prompts
@@ -15,18 +16,25 @@ export function createRedactor(secrets) {
 			label: Buffer.from(`[cloakbin: redacted ${name}]`, 'utf8')
 		}))
 		.filter((n) => n.bytes.length > 0)
-		// WHY longest first: when two values match at the same position, hide the longer one.
+		// WHY longest first: when two values match at the same position, name the longer one.
 		.sort((a, b) => b.bytes.length - a.bytes.length);
 	let pending = Buffer.alloc(0);
+	/** How many leading bytes of `pending` are part of a secret whose label is already written. */
+	let covered = 0;
 
-	/** Earliest full match at or after `from`. */
-	function nextMatch(buf, from) {
-		let best = null;
-		for (const n of needles) {
-			const at = buf.indexOf(n.bytes, from);
-			if (at !== -1 && (best === null || at < best.at)) best = { at, n };
+	/** Every match that starts before `end`, by start and then longest first. */
+	function* matches(buf, end) {
+		// PERF: each secret keeps its next position, so an absent one is searched for only once.
+		const next = needles.map((n) => buf.indexOf(n.bytes));
+		for (;;) {
+			let best = -1;
+			for (let i = 0; i < needles.length; i++) {
+				if (next[i] !== -1 && (best === -1 || next[i] < next[best])) best = i;
+			}
+			if (best === -1 || next[best] >= end) return;
+			yield { at: next[best], n: needles[best] };
+			next[best] = buf.indexOf(needles[best].bytes, next[best] + 1);
 		}
-		return best;
 	}
 
 	/** Start of the longest trailing slice of `buf` that is a proper prefix of a secret. */
@@ -45,27 +53,33 @@ export function createRedactor(secrets) {
 		return hold;
 	}
 
+	/**
+	 * Output for the bytes before `hold`. A match that starts at or after `hold` waits, because
+	 * a longer secret may still start there.
+	 */
+	function drain(buf, hold) {
+		const out = [];
+		let pos = covered;
+		for (const { at, n } of matches(buf, hold)) {
+			// A match that starts inside the last one only makes the hidden region longer.
+			if (at >= pos) out.push(buf.subarray(pos, at), n.label);
+			pos = Math.max(pos, at + n.bytes.length);
+		}
+		if (pos < hold) out.push(buf.subarray(pos, hold));
+		covered = Math.max(0, pos - hold);
+		pending = Buffer.from(buf.subarray(hold));
+		return Buffer.concat(out);
+	}
+
 	return {
 		/** @param {Buffer} chunk @returns {Buffer} bytes that are safe to write now */
 		push(chunk) {
 			const buf = pending.length ? Buffer.concat([pending, chunk]) : chunk;
-			const out = [];
-			let pos = 0;
-			for (let m = nextMatch(buf, pos); m; m = nextMatch(buf, pos)) {
-				out.push(buf.subarray(pos, m.at), m.n.label);
-				pos = m.at + m.n.bytes.length;
-			}
-			const rest = buf.subarray(pos);
-			const hold = holdFrom(rest);
-			out.push(rest.subarray(0, hold));
-			pending = Buffer.from(rest.subarray(hold));
-			return Buffer.concat(out);
+			return drain(buf, holdFrom(buf));
 		},
-		/** The held-back tail at end of stream: it can no longer complete a secret. */
+		/** The held-back tail at end of stream: a longer secret can no longer complete. */
 		flush() {
-			const rest = pending;
-			pending = Buffer.alloc(0);
-			return rest;
+			return drain(pending, pending.length);
 		}
 	};
 }

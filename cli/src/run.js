@@ -3,7 +3,9 @@
  * this tool's output, in a file, or in the caller's command line.
  */
 import { spawn } from 'node:child_process';
+import { accessSync, constants as fsConstants, lstatSync, statSync } from 'node:fs';
 import { constants } from 'node:os';
+import { join } from 'node:path';
 import { validateHost } from './host.js';
 import { parsePasteRef } from './paste-ref.js';
 import { redactStream } from './redact.js';
@@ -28,8 +30,11 @@ Flags:
 The command's exit code is passed through. Exit 1 means cloakbin itself failed.
 `;
 
-/** @param {string[]} args the arguments after `run` */
-export function parseArgs(args) {
+/**
+ * @param {string[]} args the arguments after `run`
+ * @param {string} [platform]
+ */
+export function parseArgs(args, platform = process.platform) {
 	const flags = {
 		envs: [],
 		password: null,
@@ -91,24 +96,91 @@ export function parseArgs(args) {
 	if (flags.command.length === 0) throw new Error('run needs a command after --');
 	const seen = new Set();
 	for (const { name } of flags.envs) {
-		if (seen.has(name)) throw new Error(`--env ${name} is given twice`);
-		seen.add(name);
+		const key = envKey(name, platform);
+		if (seen.has(key)) throw new Error(`--env ${name} is given twice`);
+		seen.add(key);
 	}
 	return flags;
 }
 
+/** Windows treats env names that differ only in case as one name. */
+const envKey = (name, platform) => (platform === 'win32' ? name.toUpperCase() : name);
+
 /** NAME=<link>. The link is never echoed in errors: it holds the key. */
 function parseEnv(spec) {
 	const eq = spec.indexOf('=');
+	// Without a name, the whole value is probably a link.
+	if (eq === -1 && !NAME_RE.test(spec)) throw new Error('--env needs a name: --env NAME=<link>');
 	const name = eq === -1 ? spec : spec.slice(0, eq);
 	if (!NAME_RE.test(name)) {
 		throw new Error(
-			`invalid env var name ${JSON.stringify(name.slice(0, 64))}: use letters, digits and _, not starting with a digit`
+			`invalid env var name ${JSON.stringify(name.split('#')[0].slice(0, 64))}: use letters, digits and _, not starting with a digit`
 		);
 	}
 	const link = eq === -1 ? '' : spec.slice(eq + 1);
 	if (!link) throw new Error(`--env ${name} needs a link: --env ${name}=<link>`);
 	return { name, link };
+}
+
+const BATCH_FILE = /\.(cmd|bat)$/i;
+
+/**
+ * Fail before anything is read when the command cannot start, so a typo does not use up a
+ * burn-after-read link.
+ * WHY batch files are refused: Windows starts them only through cmd.exe, which reads some
+ * characters in arguments as commands. No quoting is safe for every batch file, so the user
+ * chooses cmd explicitly.
+ * @param {string} command
+ * @param {Record<string, string | undefined>} env
+ * @param {string} platform
+ */
+export function checkCommand(command, env, platform) {
+	const windows = platform === 'win32';
+	const batch = () =>
+		new Error(
+			`could not start ${command}: ${command} is a batch file, which Windows cannot start directly; nothing was read. Run it through cmd: -- cmd /c ${command} ...`
+		);
+	if (windows && BATCH_FILE.test(command)) throw batch();
+
+	const isProgram = (path) => {
+		try {
+			// lstat: Windows app aliases (such as python.exe) cannot be opened, only listed.
+			if (windows) return !lstatSync(path).isDirectory();
+			accessSync(path, fsConstants.X_OK);
+			return statSync(path).isFile();
+		} catch {
+			return false;
+		}
+	};
+	const hasFolder = command.includes('/') || (windows && command.includes('\\'));
+	const pathName = Object.keys(env).find((k) => envKey(k, platform) === 'PATH');
+	const path = pathName === undefined ? undefined : env[pathName];
+	// Without PATH the system uses its own default folders.
+	if (!hasFolder && path === undefined) return;
+	const dirs = hasFolder ? [''] : path.split(windows ? ';' : ':').map((d) => d.replace(/"/g, ''));
+	if (windows && !hasFolder) dirs.unshift('.');
+	// The names Windows tries: a name without a dot is never started as it is.
+	const programs = windows
+		? [...(/\.[^\\/]*$/.test(command) ? [command] : []), `${command}.com`, `${command}.exe`]
+		: [command];
+	const find = (names) =>
+		dirs.some((dir) => names.some((name) => isProgram(hasFolder ? name : join(dir || '.', name))));
+	if (find(programs)) return;
+	if (windows && find([`${command}.cmd`, `${command}.bat`])) throw batch();
+	throw new Error(`could not start ${command}: command not found; nothing was read`);
+}
+
+/**
+ * The command's environment: the inherited one, with the secrets on top.
+ * WHY: on Windows, TOKEN and token are one variable and the inherited one could win.
+ * @param {Record<string, string | undefined>} parent
+ * @param {Map<string, string>} values
+ * @param {string} platform
+ */
+export function childEnv(parent, values, platform) {
+	const names = new Set([...values.keys()].map((name) => envKey(name, platform)));
+	const kept = Object.entries(parent).filter(([name]) => !names.has(envKey(name, platform)));
+	return { ...Object.fromEntries(kept), ...Object.fromEntries(values) };
 }
 
 /** Turn decrypted bytes into an env value, or explain why it cannot be one. */
@@ -145,6 +217,11 @@ export async function main(flags, { fetchPlaintext }) {
 		}
 	}
 
+	// A PATH that comes from a paste is not known yet.
+	if (!flags.envs.some(({ name }) => envKey(name, process.platform) === 'PATH')) {
+		checkCommand(flags.command[0], process.env, process.platform);
+	}
+
 	const read = (link, burn) =>
 		fetchPlaintext(link, {
 			host: flags.host,
@@ -154,7 +231,8 @@ export async function main(flags, { fetchPlaintext }) {
 			save: null
 		});
 	const values = new Map();
-	const burnLinks = [];
+	/** One entry per burn paste, with every name that uses it: it can be read only once. */
+	const burnPastes = new Map();
 	// Pass 1 reads every normal link and finds the burn links without deleting them.
 	for (const { name, link } of flags.envs) {
 		try {
@@ -163,26 +241,38 @@ export async function main(flags, { fetchPlaintext }) {
 			if (err.code !== 'BURN_CONSENT') {
 				throw new Error(`${name}: ${err.message}; the command was not started`, { cause: err });
 			}
-			burnLinks.push({ name, link });
+			const { id, host, keyBase64url } = parsePasteRef(link, flags.host);
+			const paste = `${new URL(host).origin.replace('://www.cloakbin.com', '://cloakbin.com')} ${id}`;
+			const known = burnPastes.get(paste);
+			if (!known) burnPastes.set(paste, { names: [name], link, keyBase64url });
+			else if (known.keyBase64url === keyBase64url) known.names.push(name);
+			else {
+				throw new Error(
+					`${known.names[0]} and ${name} name the same burn-after-read paste with different keys; nothing was deleted and the command was not started`,
+					{ cause: err }
+				);
+			}
 		}
 	}
-	if (burnLinks.length && flags.keep) {
+	const burnNames = [...burnPastes.values()].flatMap((b) => b.names);
+	if (burnNames.length && flags.keep) {
 		throw new Error(
-			`--keep: ${burnLinks.map((b) => b.name).join(', ')} ${burnLinks.length === 1 ? 'is a burn-after-read link' : 'are burn-after-read links'}; nothing was deleted and the command was not started`
+			`--keep: ${burnNames.join(', ')} ${burnNames.length === 1 ? 'is a burn-after-read link' : 'are burn-after-read links'}; nothing was deleted and the command was not started`
 		);
 	}
 	// Pass 2 reads the burn links. Each read deletes the paste.
-	for (const { name, link } of burnLinks) {
+	for (const { names, link } of burnPastes.values()) {
+		const shown = names.join(', ');
 		let bytes;
 		try {
 			bytes = await read(link, true);
 		} catch (err) {
-			throw new Error(`${name}: ${err.message}; the command was not started`, { cause: err });
+			throw new Error(`${shown}: ${err.message}; the command was not started`, { cause: err });
 		}
 		process.stderr.write(
-			`cloakbin: ${name} came from a burn-after-read link, which is now deleted. Running this again will fail.\n`
+			`cloakbin: ${shown} came from a burn-after-read link, which is now deleted. Running this again will fail.\n`
 		);
-		values.set(name, envValue(name, bytes));
+		for (const name of names) values.set(name, envValue(name, bytes));
 	}
 
 	return spawnWithSecrets(flags, values);
@@ -195,7 +285,7 @@ function spawnWithSecrets(flags, values) {
 		let child;
 		try {
 			child = spawn(command, args, {
-				env: { ...process.env, ...Object.fromEntries(values) },
+				env: childEnv(process.env, values, process.platform),
 				stdio: flags.redact ? ['inherit', 'pipe', 'pipe'] : 'inherit'
 			});
 		} catch (err) {
