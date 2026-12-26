@@ -121,6 +121,8 @@ const bodyOf = (msg) => {
 const call = (mcp, name, args) => mcp.request('tools/call', { name, arguments: args });
 
 const links = [];
+// Random, so that secret scanners do not flag this file.
+const password = randomBytes(9).toString('hex');
 const INIT = {
 	protocolVersion: LATEST_PROTOCOL_VERSION,
 	capabilities: {},
@@ -178,13 +180,13 @@ try {
 	});
 
 	await test('password paste round-trips and needs the password', async () => {
-		const created = await call(mcp, 'create_paste', { content: secret, password: 'pw-test' });
+		const created = await call(mcp, 'create_paste', { content: secret, password });
 		const pwLink = linkOf(created);
 		assert.equal(pwLink.includes('#'), false);
 		const missing = await call(mcp, 'read_paste', { link: pwLink });
 		assert.equal(missing.result.isError, true);
 		assert.match(textOf(missing), /password-protected; pass password/);
-		const read = await call(mcp, 'read_paste', { link: pwLink, password: 'pw-test' });
+		const read = await call(mcp, 'read_paste', { link: pwLink, password });
 		assert.equal(bodyOf(read), secret);
 	});
 
@@ -289,6 +291,32 @@ try {
 			assert.match(textOf(res), /does not open links to/);
 			assert.equal(other.stats.gets + other.stats.burns, 0);
 		} finally {
+			await other.close();
+		}
+	});
+
+	await test('read_paste does not follow a redirect to another server', async () => {
+		const other = await startFakeServer();
+		const kept = linkOf(await call(mcp, 'create_paste', { content: secret }));
+		const burn = linkOf(await call(mcp, 'create_secret_link', { content: secret }));
+		try {
+			fake.hooks.redirect = (method, url) => `${other.host}${url}`;
+			const get = await call(mcp, 'read_paste', { link: kept });
+			assert.equal(get.result.isError, true);
+			assert.match(textOf(get), /redirects to .*does not open/);
+			fake.hooks.redirect = (method, url) => method === 'POST' && `${other.host}${url}`;
+			const post = await call(mcp, 'read_paste', { link: burn, burn: true });
+			assert.equal(post.result.isError, true);
+			assert.match(textOf(post), /redirects to .*does not open/);
+			assert.equal(other.stats.requests, 0);
+			// A redirect inside the allowed server still works, also for the burn request.
+			fake.hooks.redirect = (method, url) => !url.endsWith('?r') && `${url}?r`;
+			assert.equal(bodyOf(await call(mcp, 'read_paste', { link: kept })), secret);
+			fake.hooks.redirect = (method, url) => `${url}`;
+			const loop = await call(mcp, 'read_paste', { link: kept });
+			assert.match(textOf(loop), /too many redirects/);
+		} finally {
+			fake.hooks.redirect = null;
 			await other.close();
 		}
 	});

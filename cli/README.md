@@ -131,6 +131,8 @@ cloakbin run --env TOKEN='<link1>' --env KEY='<link2>' -p 's3cret' -- ./deploy.s
 - **Fails closed:** if any link fails to fetch or decrypt, the command does not start. All links are checked, and normal links read, before any burn link is read.
 - **Burn links** are deleted by the read, so `run` warns that a re-run will fail. `--keep` refuses burn links instead, before anything is deleted.
 - **Redaction (default):** the command's stdout and stderr go through pipes, and every exact copy of a secret is replaced with `[cloakbin: redacted NAME]`. Stdin stays attached to the terminal. Use `--no-redact` for interactive programs that need a real terminal on stdout or stderr.
+- **Before any burn link is read,** `run` checks that the command exists. A burn link given to two names is read once and used for both.
+- **Windows:** `npm`, `npx` and similar are batch files, which Windows cannot start directly. `run` refuses them before it reads a burn link. Run them through cmd: `cloakbin run --env TOKEN='<link>' -- cmd /c npm run migrate`. cmd gives characters such as `&`, `|` and `%` in arguments a special meaning.
 - The command's exit code is passed through (128 + signal number if it was killed). Exit 1 means `run` itself failed.
 
 Redaction is a safety net, not a guarantee. It only catches the exact value. A program can still leak a transformed value (base64, URL-encoded, split, a prefix, a hash), write it to a file, or send it over the network. Values that are very short or common words also get redacted wherever they appear in output. Anyone who has a non-burn link can still read it with `cloakbin get`. `run` stops accidental exposure; it does not stop a program that sets out to reveal the secret.
@@ -139,9 +141,9 @@ Redaction is a safety net, not a guarantee. It only catches the exact value. A p
 
 `cloakbin mcp` runs an [MCP](https://modelcontextprotocol.io) server on your machine, over stdio. Coding agents such as Claude Code, Cursor and Codex can then share a log, file or text as a private link, and read a link you give them. Encryption and decryption happen on your machine. The paste server sees only ciphertext.
 
-> **Not in the published package yet.** `mcp` needs the first npm release after 0.3.0. Until then the commands below fail, because `npx` installs a version without it.
+> **Not in the published package yet.** `mcp` needs version 0.4.0. Until that is on npm the commands below fail, because `npx` installs a version without it.
 
-Needs Node.js 20 or newer. The other commands still run on Node 18.
+Needs Node.js 20 or newer. The other commands still run on Node 18. The packages that only `mcp` needs are optional dependencies, so do not install with `--omit=optional`.
 
 ### Claude Code
 
@@ -208,6 +210,22 @@ Anyone with a link can read the paste, because the link holds the key. With a pa
 Text in a paste is written by someone else. `read_paste` marks it as untrusted data, but keep your client's approval prompts on.
 
 The host follows the same rules as the CLI (`--host` > `CLOAKBIN_HOST` > config `host` > `https://cloakbin.com`). Your saved login is used unless you add `--anon`. Text a client reads or sends enters its conversation, so use `run` or `get --save` for secrets it should not see.
+
+## What the CLI tells cloakbin.com
+
+When you create a paste on cloakbin.com, the CLI sends one extra header with the kind of client:
+
+```text
+X-CloakBin-Client: claude-code/mcp
+```
+
+- **Why:** to count how many pastes coding agents create.
+- **First word:** `claude-code`, `cowork`, `cursor`, `codex`, `gemini`, `copilot`, `opencode`, `antigravity`, `devin`, `replit`, `other-agent`, `person` or `script`. No other value is ever sent. The CLI works it out from environment variables that agents set, or from the name an MCP client gives. An agent it does not know becomes `other-agent`. Without an agent it is `person` in a terminal and `script` otherwise.
+- **Second word:** `cli` or `mcp`.
+- **When:** only when a paste is created on `https://cloakbin.com` or `https://www.cloakbin.com`. Never when you read a paste, and never to another server.
+- **Not in it:** the agent's version, an id for you or your machine, file names, paths, or anything about the paste.
+
+To turn it off, set `DO_NOT_TRACK=1`, or put `"track": false` in `<configDir>/config.json`. Then the header is not sent at all.
 
 ## Flags
 

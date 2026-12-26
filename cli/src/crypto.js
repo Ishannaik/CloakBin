@@ -10,6 +10,7 @@
  * Legacy (no magic): IV(12) || ciphertext+tag, plaintext not gzipped.
  */
 
+import { webcrypto } from 'node:crypto';
 import { gzipSync, gunzipSync } from 'fflate';
 
 const MAGIC = new Uint8Array([0x43, 0x42]); // "CB"
@@ -22,7 +23,8 @@ const PBKDF2_ITERATIONS = 600000;
 const LEGACY_PBKDF2_ITERATIONS = 100000;
 
 function getCrypto() {
-	return globalThis.crypto;
+	// Node 18 has no global crypto.
+	return globalThis.crypto ?? webcrypto;
 }
 
 /** raw bytes -> standard base64 (with padding) */

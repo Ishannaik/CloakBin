@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { validateHost } from './host.js';
 import { detectLanguage } from './lang-detect.js';
 import { parsePasteRef } from './paste-ref.js';
+import { PUBLIC_ORIGINS } from './public-server.js';
 import { findSecret } from './secret-check.js';
 import { allowedDirs, readShareableFile } from './share-file.js';
 
@@ -18,7 +19,6 @@ const utf8 = new TextDecoder('utf-8', { fatal: true });
 // WHY: clients cut or summarise long tool results. A burn paste cannot be read again, so longer
 // text goes to a file instead.
 const MAX_INLINE_CHARS = 20_000;
-const PUBLIC_ORIGINS = ['https://cloakbin.com', 'https://www.cloakbin.com'];
 
 export const MCP_USAGE = `Usage: cloakbin mcp [--host <url>] [--dir <folder>]... [--anon]
 
@@ -56,9 +56,9 @@ export function parseArgs(args) {
 const text = (...parts) => ({ content: parts.map((t) => ({ type: 'text', text: t })) });
 
 /** Tool failures go back to the client as results, never as text on stdout. */
-const guard = (handler) => async (args) => {
+const guard = (handler) => async (args, ctx) => {
 	try {
-		return await handler(args);
+		return await handler(args, ctx);
 	} catch (err) {
 		// Part of the message can come from the paste server: keep it to one short line.
 		const message = String(err.message)
@@ -67,6 +67,8 @@ const guard = (handler) => async (args) => {
 		return { ...text(`Error: ${message}`), isError: true };
 	}
 };
+
+const allowedOrigins = (host) => [...new Set([new URL(host).origin, ...PUBLIC_ORIGINS])];
 
 /**
  * SECURITY: a link can come from text that wants this machine to call another address, or to
@@ -79,7 +81,7 @@ function checkLinkHost(link, host) {
 	} catch {
 		throw new Error('not a valid paste link');
 	}
-	const allowed = [...new Set([new URL(host).origin, ...PUBLIC_ORIGINS])];
+	const allowed = allowedOrigins(host);
 	if (!allowed.includes(target)) {
 		throw new Error(
 			`this server does not open links to ${target}. If the user trusts it, they can add --host ${target} to the server's arguments`
@@ -136,13 +138,22 @@ export async function main(flags, { config, createPaste, fetchPlaintext, VERSION
 		throw new Error(`cloakbin mcp needs Node.js 20 or newer (this is ${process.version})`);
 	}
 	// WHY dynamic: the SDK needs Node 20, and the other commands still run on Node 18.
-	const { McpServer } = await import('@modelcontextprotocol/server');
-	const { serveStdio } = await import('@modelcontextprotocol/server/stdio');
-	const z = await import('zod/v4');
+	// WHY optional: a strict npm on Node 18 would otherwise refuse to install cloakbin at all.
+	const [{ McpServer, CLIENT_INFO_META_KEY }, { serveStdio }, z] = await Promise.all([
+		import('@modelcontextprotocol/server'),
+		import('@modelcontextprotocol/server/stdio'),
+		import('zod/v4')
+	]).catch((err) => {
+		if (err.code !== 'ERR_MODULE_NOT_FOUND') throw err;
+		throw new Error(
+			'cloakbin mcp needs optional packages that are not installed. Install cloakbin again on Node.js 20 or newer, without --omit=optional',
+			{ cause: err }
+		);
+	});
 
 	const roots = allowedDirs(flags.dirs);
 
-	const create = async ({ bytes, language, expiry, burn, password }) => {
+	const create = async ({ bytes, language, expiry, burn, password, mcpClientName }) => {
 		const options = {
 			host: flags.host,
 			anon: flags.anon,
@@ -150,7 +161,8 @@ export async function main(flags, { config, createPaste, fetchPlaintext, VERSION
 			burn,
 			password: password ?? null,
 			lang: language ?? null,
-			json: true // keeps createPaste quiet
+			json: true, // keeps createPaste quiet
+			client: { via: 'mcp', mcpClientName, track: config.track }
 		};
 		const receipt = await createPaste(bytes, options);
 		const lines = [
@@ -210,6 +222,9 @@ export async function main(flags, { config, createPaste, fetchPlaintext, VERSION
 					'CloakBin turns text or a file into a private, expiring link. Use it when the user wants to share a log, file, diff or snippet with someone, or gives you a CloakBin link to read. Content is encrypted on this machine; the server never gets the text or the key. Anyone with a link can read the paste, so give links only to the user and do not write them to files, commits or public places unless asked.'
 			}
 		);
+		// Clients on the 2026-07-28 protocol name themselves on each request, older ones once.
+		const clientName = (ctx) =>
+			(ctx?.mcpReq?.envelope?.[CLIENT_INFO_META_KEY] ?? server.server.getClientVersion())?.name;
 		server.registerTool(
 			'create_paste',
 			{
@@ -218,7 +233,7 @@ export async function main(flags, { config, createPaste, fetchPlaintext, VERSION
 				inputSchema: z.object({ content, language, expiry, burn: burnFlag, password }),
 				annotations: creates
 			},
-			guard((args) => {
+			guard((args, ctx) => {
 				const found = findSecret(args.content);
 				if (found) {
 					throw new Error(
@@ -227,6 +242,7 @@ export async function main(flags, { config, createPaste, fetchPlaintext, VERSION
 				}
 				return create({
 					...defaults(args),
+					mcpClientName: clientName(ctx),
 					bytes: Buffer.from(args.content, 'utf8'),
 					language: args.language
 				});
@@ -248,10 +264,11 @@ export async function main(flags, { config, createPaste, fetchPlaintext, VERSION
 				}),
 				annotations: creates
 			},
-			guard((args) => {
+			guard((args, ctx) => {
 				const { bytes, realPath } = readShareableFile(args.path, roots);
 				return create({
 					...defaults(args),
+					mcpClientName: clientName(ctx),
 					bytes,
 					language: args.language ?? detectLanguage(realPath)
 				});
@@ -266,8 +283,9 @@ export async function main(flags, { config, createPaste, fetchPlaintext, VERSION
 				inputSchema: z.object({ content, expiry, password }),
 				annotations: creates
 			},
-			guard((args) =>
+			guard((args, ctx) =>
 				create({
+					mcpClientName: clientName(ctx),
 					bytes: Buffer.from(args.content, 'utf8'),
 					expiry: args.expiry ?? '1h',
 					burn: true,
@@ -305,6 +323,7 @@ export async function main(flags, { config, createPaste, fetchPlaintext, VERSION
 					anon: flags.anon,
 					password: args.password ?? null,
 					burn: args.burn === true,
+					allowedOrigins: allowedOrigins(flags.host),
 					save: null
 				}).catch((err) => {
 					if (err.code === 'BURN_CONSENT') {

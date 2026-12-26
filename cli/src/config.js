@@ -7,7 +7,7 @@ import { validateHost } from './host.js';
 /**
  * Load optional create defaults from the same directory as credentials.json.
  * @param {Record<string, string | undefined>} [env]
- * @returns {Promise<{ host?: string, burn?: boolean, expiry?: string }>}
+ * @returns {Promise<{ host?: string, burn?: boolean, expiry?: string, track?: boolean }>}
  */
 export async function loadConfig(env = process.env) {
 	let text;
@@ -28,7 +28,7 @@ export async function loadConfig(env = process.env) {
 		throw new Error('Invalid config.json: expected an object');
 	}
 
-	/** @type {{ host?: string, burn?: boolean, expiry?: string }} */
+	/** @type {{ host?: string, burn?: boolean, expiry?: string, track?: boolean }} */
 	const config = {};
 	if (data.host !== undefined) {
 		if (typeof data.host !== 'string') {
@@ -46,6 +46,12 @@ export async function loadConfig(env = process.env) {
 			throw new Error('Invalid config.json: burn must be a boolean');
 		}
 		config.burn = data.burn;
+	}
+	if (data.track !== undefined) {
+		if (typeof data.track !== 'boolean') {
+			throw new Error('Invalid config.json: track must be a boolean');
+		}
+		config.track = data.track;
 	}
 	if (data.expiry !== undefined) {
 		if (typeof data.expiry !== 'string' || !resolveExpiry(data.expiry)) {

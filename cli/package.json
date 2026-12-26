@@ -1,6 +1,6 @@
 {
 	"name": "cloakbin",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"description": "Zero-knowledge encrypted pastebin CLI — content is encrypted on your machine before upload",
 	"type": "module",
 	"bin": {
@@ -15,11 +15,13 @@
 		"node": ">=18"
 	},
 	"scripts": {
-		"test": "node test/roundtrip.test.js && node test/units.test.js && node test/burn-safety.test.js && node test/rounds.test.js && node test/binary.test.js && node test/access-proof.test.js && node test/auth.test.js && node test/agent-mode.test.js && node test/config-defaults.test.js && node test/expiry-discovery.test.js && node test/manage.test.js && node test/report.test.js && node test/version.test.js && node test/run.test.js && node test/secret-check.test.js && node test/mcp.test.js"
+		"test": "node test/roundtrip.test.js && node test/units.test.js && node test/burn-safety.test.js && node test/rounds.test.js && node test/binary.test.js && node test/access-proof.test.js && node test/auth.test.js && node test/agent-mode.test.js && node test/config-defaults.test.js && node test/expiry-discovery.test.js && node test/manage.test.js && node test/report.test.js && node test/version.test.js && node test/run.test.js && node test/secret-check.test.js && node test/share-file.test.js && node test/client-label.test.js && node test/mcp.test.js"
 	},
 	"dependencies": {
+		"fflate": "^0.8.2"
+	},
+	"optionalDependencies": {
 		"@modelcontextprotocol/server": "^2.6.0",
-		"fflate": "^0.8.2",
 		"zod": "^4.6.7"
 	},
 	"license": "MIT",
