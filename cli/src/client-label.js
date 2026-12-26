@@ -50,6 +50,29 @@ function agentFromName(name) {
 	return Object.hasOwn(AGENT_NAMES, base) ? AGENT_NAMES[base] : null;
 }
 
+/** Whether any of these variables has a value. */
+const has =
+	(...names) =>
+	(env) =>
+		names.some((name) => env[name]);
+
+/**
+ * Variables that agents set for the commands they start. The first match wins.
+ * @type {[string, (env: Record<string, string | undefined>) => unknown][]}
+ */
+const AGENT_VARIABLES = [
+	['cursor', has('CURSOR_TRACE_ID', 'CURSOR_AGENT')],
+	['cursor', (env) => env.CURSOR_EXTENSION_HOST_ROLE === 'agent-exec'],
+	['gemini', has('GEMINI_CLI')],
+	['codex', has('CODEX_SANDBOX', 'CODEX_CI', 'CODEX_THREAD_ID')],
+	['antigravity', has('ANTIGRAVITY_AGENT')],
+	['other-agent', has('AUGMENT_AGENT')],
+	['opencode', (env) => env.OPENCODE === '1' || env.OPENCODE_CLIENT],
+	['claude-code', has('CLAUDECODE', 'CLAUDE_CODE')],
+	['replit', has('REPL_ID')],
+	['copilot', has('COPILOT_CLI', 'COPILOT_AGENT_SESSION_ID')]
+];
+
 /** @param {Record<string, string | undefined>} env */
 function agentFromEnv(env) {
 	const named = env.AI_AGENT?.trim();
@@ -57,20 +80,9 @@ function agentFromEnv(env) {
 		const agent = agentFromName(named) ?? 'other-agent';
 		return agent === 'claude-code' && env.CLAUDE_CODE_IS_COWORK ? 'cowork' : agent;
 	}
-	if (env.CURSOR_TRACE_ID || env.CURSOR_AGENT || env.CURSOR_EXTENSION_HOST_ROLE === 'agent-exec') {
-		return 'cursor';
-	}
-	if (env.GEMINI_CLI) return 'gemini';
-	if (env.CODEX_SANDBOX || env.CODEX_CI || env.CODEX_THREAD_ID) return 'codex';
-	if (env.ANTIGRAVITY_AGENT) return 'antigravity';
-	if (env.AUGMENT_AGENT) return 'other-agent';
-	if (env.OPENCODE === '1' || env.OPENCODE_CLIENT) return 'opencode';
-	if (env.CLAUDECODE || env.CLAUDE_CODE) {
-		return env.CLAUDE_CODE_IS_COWORK ? 'cowork' : 'claude-code';
-	}
-	if (env.REPL_ID) return 'replit';
-	if (env.COPILOT_CLI || env.COPILOT_AGENT_SESSION_ID) return 'copilot';
-	return null;
+	const known = AGENT_VARIABLES.find(([, isSet]) => isSet(env));
+	if (!known) return null;
+	return known[0] === 'claude-code' && env.CLAUDE_CODE_IS_COWORK ? 'cowork' : known[0];
 }
 
 /**

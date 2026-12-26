@@ -15,6 +15,8 @@ All notable changes to CloakBin are documented here. Format based on
   Node 18.
 - CLI: `cloakbin run --env NAME=<link> -- <command>` decrypts pastes into a command's environment
   and hides their values in its output.
+- CLI fix: creating pastes and reading them works on Node 18. Versions up to 0.3.0 installed there
+  but failed, because Node 18 has no global `crypto`.
 - CLI: creating a paste on cloakbin.com sends `X-CloakBin-Client: <agent>/<cli|mcp>`, such as
   `claude-code/mcp` or `person/cli`, to count how many pastes coding agents create. Both words
   come from fixed lists. It is not sent for reads or to other servers. Turn it off with

@@ -31,6 +31,9 @@ and read_paste. Content is encrypted and decrypted on this machine. Needs Node.j
                  starts in, unless that is your home folder. The temp folder is always allowed
   --anon         Do not use your login
   -h, --help     Show this help
+
+Creating a paste on cloakbin.com sends the kind of client, e.g. claude-code/mcp, and nothing
+about you or the paste. Off: DO_NOT_TRACK=1, or "track": false in config.json.
 `;
 
 /** @param {string[]} args the arguments after `mcp` */

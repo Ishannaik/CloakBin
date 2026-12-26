@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { saveToken } from '../src/auth.js';
 import { clientHeader } from '../src/client-label.js';
 
 const LIVE = 'https://cloakbin.com';
@@ -32,7 +33,7 @@ const label = (client, env = {}, origin = LIVE) =>
 	clientHeader(origin, { via: 'cli', ...client }, env)['X-CloakBin-Client'];
 
 /** Runs the CLI with recorded, faked requests. `input` lines go to stdin. */
-async function run(args, { env = {}, input = 'text', config, redirectTo } = {}) {
+async function run(args, { env = {}, input = 'text', config, redirectTo, login } = {}) {
 	const home = mkdtempSync(join(dir, 'run-'));
 	const log = join(home, 'requests');
 	const fakeFetch = join(home, 'fetch.mjs');
@@ -57,6 +58,7 @@ async function run(args, { env = {}, input = 'text', config, redirectTo } = {}) 
 	const configDir = join(home, 'config');
 	mkdirSync(configDir);
 	if (config) writeFileSync(join(configDir, 'config.json'), JSON.stringify(config));
+	if (login) saveToken(LIVE, login, { CLOAKBIN_CONFIG_DIR: configDir });
 	const child = spawn(process.execPath, ['--import', pathToFileURL(fakeFetch).href, cli, ...args], {
 		// A clean environment: this test may itself be started by an agent.
 		env: { PATH: process.env.PATH, HOME: home, CLOAKBIN_CONFIG_DIR: configDir, ...env }
@@ -223,6 +225,19 @@ try {
 		assert.equal(creates(www)[1][2], 'script/cli');
 	});
 
+	await test('CLI: a signed-in create carries it and follows no redirect', async () => {
+		const r = await run([], { login: 'test-login', env: { CLAUDECODE: '1' } });
+		assert.equal(r.status, 0, r.stderr);
+		const post = r.requests.find((q) => q.method === 'POST');
+		assert.equal(post.headers.authorization, 'Bearer test-login');
+		assert.equal(post.headers['x-cloakbin-client'], 'claude-code/cli');
+		assert.equal(post.redirect, 'error');
+		const off = await run([], { login: 'test-login', env: { DO_NOT_TRACK: '1' } });
+		assert.equal(creates(off)[0][2], undefined);
+	});
+
+	// cloakbin mcp itself needs Node 20.
+	const mcpTest = Number(process.versions.node.split('.')[0]) < 20 ? () => {} : test;
 	const mcpInput = (name, tool, args, modern) => {
 		const meta = {
 			'io.modelcontextprotocol/protocolVersion': '2026-07-28',
@@ -246,22 +261,27 @@ try {
 		return messages.map((m) => JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n').join('');
 	};
 
-	await test('MCP: creates carry the client kind, on the older and the current protocol', async () => {
-		for (const modern of [false, true]) {
-			for (const tool of ['create_paste', 'create_secret_link']) {
-				const input = mcpInput('codex-mcp-client', tool, { content: 'x' }, modern);
-				const r = await run(['mcp'], { input, env: { CLAUDECODE: '1' } });
-				assert.deepEqual(creates(r), [['POST', `${LIVE}/api/paste`, 'codex/mcp']], r.stdout);
-				assert.equal(JSON.stringify(r.requests).includes('9.9.9'), false);
+	await mcpTest(
+		'MCP: creates carry the client kind, on the older and the current protocol',
+		async () => {
+			for (const modern of [false, true]) {
+				for (const tool of ['create_paste', 'create_secret_link']) {
+					const input = mcpInput('codex-mcp-client', tool, { content: 'x' }, modern);
+					const r = await run(['mcp'], { input, env: { CLAUDECODE: '1' } });
+					assert.deepEqual(creates(r), [['POST', `${LIVE}/api/paste`, 'codex/mcp']], r.stdout);
+					assert.equal(JSON.stringify(r.requests).includes('9.9.9'), false);
+				}
 			}
+			const file = join(dir, 'a.txt');
+			writeFileSync(file, 'x');
+			const share = await run(['mcp'], {
+				input: mcpInput('my-tool', 'share_file', { path: file })
+			});
+			assert.deepEqual(creates(share), [['POST', `${LIVE}/api/paste`, 'other-agent/mcp']]);
 		}
-		const file = join(dir, 'a.txt');
-		writeFileSync(file, 'x');
-		const share = await run(['mcp'], { input: mcpInput('my-tool', 'share_file', { path: file }) });
-		assert.deepEqual(creates(share), [['POST', `${LIVE}/api/paste`, 'other-agent/mcp']]);
-	});
+	);
 
-	await test('MCP: reads and switched-off creates carry no header', async () => {
+	await mcpTest('MCP: reads and switched-off creates carry no header', async () => {
 		const read = await run(['mcp'], {
 			input: mcpInput('claude-code', 'read_paste', { link: `${LIVE}/id1#key` })
 		});
