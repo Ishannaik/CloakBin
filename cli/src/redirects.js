@@ -6,7 +6,8 @@ const MAX_REDIRECTS = 5;
  * @param {RequestInit & { headers: Record<string, string> }} init
  * @param {object} rules
  * @param {(origin: string) => void} [rules.check] throws when a redirect may not go there
- * @param {(origin: string) => Record<string, string>} [rules.headersFor] extra headers per origin
+ * @param {(origin: string) => Record<string, string>} [rules.headersFor] extra headers per origin.
+ * They describe the first request, so a POST that a redirect turned into a GET goes without them.
  * @returns {Promise<Response>}
  */
 export async function fetchWithRules(url, init, { check, headersFor }) {
@@ -17,7 +18,7 @@ export async function fetchWithRules(url, init, { check, headersFor }) {
 			...init,
 			method,
 			body,
-			headers: { ...init.headers, ...headersFor?.(target.origin) },
+			headers: { ...init.headers, ...(method === init.method && headersFor?.(target.origin)) },
 			redirect: 'manual'
 		});
 		const location = res.headers.get('location');

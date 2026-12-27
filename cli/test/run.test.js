@@ -323,9 +323,45 @@ try {
 		for (const command of ['cloakbin-no-such-cmd', './cloakbin-no-such-cmd', dir]) {
 			const result = await run(['--env', `A=${link}`, '--', command]);
 			assert.equal(result.status, 1);
-			assert.match(result.stderr, /could not start .*nothing was read/);
+			assert.match(result.stderr, /could not start .*no burn-after-read link was used/);
 		}
 		assert.equal(fake.stats.burns, before);
+	});
+
+	await test('PATH from a paste: the command is still checked before a burn link is read', async () => {
+		const burn = await paste(secret, { burn: true });
+		const bin = join(dir, 'pastebin');
+		mkdirSync(bin);
+		writeFileSync(join(bin, 'hello-tool'), '#!/bin/sh\necho hello\n', { mode: 0o755 });
+		const path = await paste(bin);
+		const before = fake.stats.burns;
+		const both = (link, command) =>
+			run(['--env', `PATH=${link}`, '--env', `A=${burn}`, '--', command]);
+		for (const command of ['/no/such/tool', 'cloakbin-no-such-cmd']) {
+			const result = await both(path, command);
+			assert.equal(result.status, 1);
+			assert.match(result.stderr, /could not start .*no burn-after-read link was used/);
+		}
+		const burnPath = await paste(bin, { burn: true });
+		const refused = await both(burnPath, 'hello-tool');
+		assert.equal(refused.status, 1);
+		assert.match(refused.stderr, /PATH is a burn-after-read link.*nothing was deleted/);
+		assert.equal(fake.stats.burns, before);
+		const ok = await both(path, 'hello-tool');
+		assert.equal(ok.status, 0, ok.stderr);
+		assert.equal(ok.stdout, 'hello\n');
+	});
+
+	await test('the command check follows the system rules for PATH', async () => {
+		const { checkCommand } = await import('../src/run.js');
+		// Without PATH, the system folders are searched.
+		checkCommand('sh', {}, 'linux');
+		assert.throws(() => checkCommand('cloakbin-no-such-cmd', {}, 'linux'), /command not found/);
+		// Outside Windows a quote is an ordinary character in a folder name.
+		const quoted = join(dir, 'a"b');
+		mkdirSync(quoted);
+		writeFileSync(join(quoted, 'quoted-tool'), '', { mode: 0o755 });
+		checkCommand('quoted-tool', { PATH: quoted }, 'linux');
 	});
 
 	// These run the Windows rules on any system. The real Windows spawn is not covered.

@@ -18,8 +18,14 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/server';
 import { startFakeServer } from './fake-paste-server.js';
+
+// cloakbin mcp needs Node 20, and on Node 18 its optional packages may not be installed.
+if (Number(process.versions.node.split('.')[0]) < 20) {
+	console.log('skipped: cloakbin mcp needs Node 20');
+	process.exit(0);
+}
+const { LATEST_PROTOCOL_VERSION } = await import('@modelcontextprotocol/server');
 
 const cli = fileURLToPath(new URL('../bin/cloakbin.js', import.meta.url));
 const dir = mkdtempSync(join(tmpdir(), 'cloakbin-mcp-'));
@@ -297,9 +303,9 @@ try {
 
 	await test('read_paste does not follow a redirect to another server', async () => {
 		const other = await startFakeServer();
-		const kept = linkOf(await call(mcp, 'create_paste', { content: secret }));
-		const burn = linkOf(await call(mcp, 'create_secret_link', { content: secret }));
 		try {
+			const kept = linkOf(await call(mcp, 'create_paste', { content: secret }));
+			const burn = linkOf(await call(mcp, 'create_secret_link', { content: secret }));
 			fake.hooks.redirect = (method, url) => `${other.host}${url}`;
 			const get = await call(mcp, 'read_paste', { link: kept });
 			assert.equal(get.result.isError, true);

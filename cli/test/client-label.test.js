@@ -33,7 +33,10 @@ const label = (client, env = {}, origin = LIVE) =>
 	clientHeader(origin, { via: 'cli', ...client }, env)['X-CloakBin-Client'];
 
 /** Runs the CLI with recorded, faked requests. `input` lines go to stdin. */
-async function run(args, { env = {}, input = 'text', config, redirectTo, login } = {}) {
+async function run(
+	args,
+	{ env = {}, input = 'text', config, redirectTo, redirectStatus = 307, login } = {}
+) {
 	const home = mkdtempSync(join(dir, 'run-'));
 	const log = join(home, 'requests');
 	const fakeFetch = join(home, 'fetch.mjs');
@@ -49,7 +52,7 @@ async function run(args, { env = {}, input = 'text', config, redirectTo, login }
 			}) + '\\n');
 			const redirectTo = ${JSON.stringify(redirectTo ?? null)};
 			if (init.method === 'POST' && redirectTo && target.origin === '${LIVE}') {
-				return new Response(null, { status: 307, headers: { location: redirectTo } });
+				return new Response(null, { status: ${redirectStatus}, headers: { location: redirectTo } });
 			}
 			if (init.method === 'POST') return Response.json({ id: 'id1' }, { status: 201 });
 			return Response.json({}, { status: 404 });
@@ -223,6 +226,14 @@ try {
 		]);
 		const www = await run([], { redirectTo: 'https://www.cloakbin.com/api/paste' });
 		assert.equal(creates(www)[1][2], 'script/cli');
+	});
+
+	await test('CLI: a redirect that turns the create into a read drops the header', async () => {
+		for (const redirectStatus of [301, 302, 303]) {
+			const r = await run([], { redirectTo: `${LIVE}/api/paste/id1`, redirectStatus });
+			const read = r.requests.find((q) => q.method === 'GET' && q.url === `${LIVE}/api/paste/id1`);
+			assert.equal(read.headers['x-cloakbin-client'], undefined);
+		}
 	});
 
 	await test('CLI: a signed-in create carries it and follows no redirect', async () => {

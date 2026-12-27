@@ -123,9 +123,15 @@ function parseEnv(spec) {
 }
 
 const BATCH_FILE = /\.(cmd|bat)$/i;
+/** Where Linux and macOS look for a command when PATH is not set. */
+const DEFAULT_PATH = '/usr/bin:/bin';
+
+/** A command with a folder in it is started as it is, without a search through PATH. */
+const hasFolder = (command, platform) =>
+	command.includes('/') || (platform === 'win32' && command.includes('\\'));
 
 /**
- * Fail before anything is read when the command cannot start, so a typo does not use up a
+ * Fail before a burn link is read when the command cannot start, so a typo does not use up a
  * burn-after-read link.
  * WHY batch files are refused: Windows starts them only through cmd.exe, which reads some
  * characters in arguments as commands. No quoting is safe for every batch file, so the user
@@ -138,7 +144,7 @@ export function checkCommand(command, env, platform) {
 	const windows = platform === 'win32';
 	const batch = () =>
 		new Error(
-			`could not start ${command}: ${command} is a batch file, which Windows cannot start directly; nothing was read. Run it through cmd: -- cmd /c ${command} ...`
+			`could not start ${command}: ${command} is a batch file, which Windows cannot start directly; no burn-after-read link was used. Run it through cmd: -- cmd /c ${command} ...`
 		);
 	if (windows && BATCH_FILE.test(command)) throw batch();
 
@@ -152,22 +158,26 @@ export function checkCommand(command, env, platform) {
 			return false;
 		}
 	};
-	const hasFolder = command.includes('/') || (windows && command.includes('\\'));
+	const direct = hasFolder(command, platform);
 	const pathName = Object.keys(env).find((k) => envKey(k, platform) === 'PATH');
-	const path = pathName === undefined ? undefined : env[pathName];
-	// Without PATH the system uses its own default folders.
-	if (!hasFolder && path === undefined) return;
-	const dirs = hasFolder ? [''] : path.split(windows ? ';' : ':').map((d) => d.replace(/"/g, ''));
-	if (windows && !hasFolder) dirs.unshift('.');
+	const path = env[pathName] ?? (windows ? '' : DEFAULT_PATH);
+	const dirs = direct
+		? ['']
+		: windows
+			? // Windows allows quotes around a folder. Elsewhere a quote is part of the name.
+				['.', ...path.split(';').map((d) => d.replace(/"/g, ''))]
+			: path.split(':');
 	// The names Windows tries: a name without a dot is never started as it is.
 	const programs = windows
 		? [...(/\.[^\\/]*$/.test(command) ? [command] : []), `${command}.com`, `${command}.exe`]
 		: [command];
 	const find = (names) =>
-		dirs.some((dir) => names.some((name) => isProgram(hasFolder ? name : join(dir || '.', name))));
+		dirs.some((dir) => names.some((name) => isProgram(direct ? name : join(dir || '.', name))));
 	if (find(programs)) return;
 	if (windows && find([`${command}.cmd`, `${command}.bat`])) throw batch();
-	throw new Error(`could not start ${command}: command not found; nothing was read`);
+	throw new Error(
+		`could not start ${command}: command not found; no burn-after-read link was used`
+	);
 }
 
 /**
@@ -217,10 +227,12 @@ export async function main(flags, { fetchPlaintext }) {
 		}
 	}
 
-	// A PATH that comes from a paste is not known yet.
-	if (!flags.envs.some(({ name }) => envKey(name, process.platform) === 'PATH')) {
-		checkCommand(flags.command[0], process.env, process.platform);
-	}
+	const { platform } = process;
+	const [command] = flags.command;
+	const pathName = flags.envs.map(({ name }) => name).find((n) => envKey(n, platform) === 'PATH');
+	// A PATH that comes from a paste is not known yet, and only a bare command depends on it.
+	const needsPastedPath = pathName !== undefined && !hasFolder(command, platform);
+	if (!needsPastedPath) checkCommand(command, process.env, platform);
 
 	const read = (link, burn) =>
 		fetchPlaintext(link, {
@@ -259,6 +271,14 @@ export async function main(flags, { fetchPlaintext }) {
 		throw new Error(
 			`--keep: ${burnNames.join(', ')} ${burnNames.length === 1 ? 'is a burn-after-read link' : 'are burn-after-read links'}; nothing was deleted and the command was not started`
 		);
+	}
+	if (needsPastedPath) {
+		if (burnNames.includes(pathName)) {
+			throw new Error(
+				`${pathName} is a burn-after-read link, so ${command} cannot be checked before the link is used; nothing was deleted and the command was not started. Give the full path of the command, or use a normal link for ${pathName}`
+			);
+		}
+		checkCommand(command, childEnv(process.env, values, platform), platform);
 	}
 	// Pass 2 reads the burn links. Each read deletes the paste.
 	for (const { names, link } of burnPastes.values()) {

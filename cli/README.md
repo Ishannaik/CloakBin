@@ -131,7 +131,7 @@ cloakbin run --env TOKEN='<link1>' --env KEY='<link2>' -p 's3cret' -- ./deploy.s
 - **Fails closed:** if any link fails to fetch or decrypt, the command does not start. All links are checked, and normal links read, before any burn link is read.
 - **Burn links** are deleted by the read, so `run` warns that a re-run will fail. `--keep` refuses burn links instead, before anything is deleted.
 - **Redaction (default):** the command's stdout and stderr go through pipes, and every exact copy of a secret is replaced with `[cloakbin: redacted NAME]`. Stdin stays attached to the terminal. Use `--no-redact` for interactive programs that need a real terminal on stdout or stderr.
-- **Before any burn link is read,** `run` checks that the command exists. A burn link given to two names is read once and used for both.
+- **Before any burn link is read,** `run` checks that the command exists. If `PATH` itself comes from a burn link, give the full path of the command: `run` cannot check a bare name then and refuses it. A burn link given to two names is read once and used for both.
 - **Windows:** `npm`, `npx` and similar are batch files, which Windows cannot start directly. `run` refuses them before it reads a burn link. Run them through cmd: `cloakbin run --env TOKEN='<link>' -- cmd /c npm run migrate`. cmd gives characters such as `&`, `|` and `%` in arguments a special meaning.
 - The command's exit code is passed through (128 + signal number if it was killed). Exit 1 means `run` itself failed.
 
