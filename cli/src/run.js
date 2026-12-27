@@ -5,7 +5,6 @@
 import { spawn } from 'node:child_process';
 import { accessSync, constants as fsConstants, lstatSync, statSync } from 'node:fs';
 import { constants } from 'node:os';
-import { join } from 'node:path';
 import { validateHost } from './host.js';
 import { parsePasteRef } from './paste-ref.js';
 import { redactStream } from './redact.js';
@@ -171,8 +170,9 @@ export function checkCommand(command, env, platform) {
 	const programs = windows
 		? [...(/\.[^\\/]*$/.test(command) ? [command] : []), `${command}.com`, `${command}.exe`]
 		: [command];
+	// WHY no path.join: it drops `..` before the system can follow a symlink in the folder.
 	const find = (names) =>
-		dirs.some((dir) => names.some((name) => isProgram(direct ? name : join(dir || '.', name))));
+		dirs.some((dir) => names.some((name) => isProgram(direct ? name : `${dir || '.'}/${name}`)));
 	if (find(programs)) return;
 	if (windows && find([`${command}.cmd`, `${command}.bat`])) throw batch();
 	throw new Error(

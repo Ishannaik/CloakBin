@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -328,31 +328,36 @@ try {
 		assert.equal(fake.stats.burns, before);
 	});
 
-	await test('PATH from a paste: the command is still checked before a burn link is read', async () => {
-		const burn = await paste(secret, { burn: true });
-		const bin = join(dir, 'pastebin');
-		mkdirSync(bin);
-		writeFileSync(join(bin, 'hello-tool'), '#!/bin/sh\necho hello\n', { mode: 0o755 });
-		const path = await paste(bin);
-		const before = fake.stats.burns;
-		const both = (link, command) =>
-			run(['--env', `PATH=${link}`, '--env', `A=${burn}`, '--', command]);
-		for (const command of ['/no/such/tool', 'cloakbin-no-such-cmd']) {
-			const result = await both(path, command);
-			assert.equal(result.status, 1);
-			assert.match(result.stderr, /could not start .*no burn-after-read link was used/);
+	// The two tests below start a shell script, so they need Linux or macOS.
+	const unixTest = process.platform === 'win32' ? () => {} : test;
+	await unixTest(
+		'PATH from a paste: the command is still checked before a burn link is read',
+		async () => {
+			const burn = await paste(secret, { burn: true });
+			const bin = join(dir, 'pastebin');
+			mkdirSync(bin);
+			writeFileSync(join(bin, 'hello-tool'), '#!/bin/sh\necho hello\n', { mode: 0o755 });
+			const path = await paste(bin);
+			const before = fake.stats.burns;
+			const both = (link, command) =>
+				run(['--env', `PATH=${link}`, '--env', `A=${burn}`, '--', command]);
+			for (const command of ['/no/such/tool', 'cloakbin-no-such-cmd']) {
+				const result = await both(path, command);
+				assert.equal(result.status, 1);
+				assert.match(result.stderr, /could not start .*no burn-after-read link was used/);
+			}
+			const burnPath = await paste(bin, { burn: true });
+			const refused = await both(burnPath, 'hello-tool');
+			assert.equal(refused.status, 1);
+			assert.match(refused.stderr, /PATH is a burn-after-read link.*nothing was deleted/);
+			assert.equal(fake.stats.burns, before);
+			const ok = await both(path, 'hello-tool');
+			assert.equal(ok.status, 0, ok.stderr);
+			assert.equal(ok.stdout, 'hello\n');
 		}
-		const burnPath = await paste(bin, { burn: true });
-		const refused = await both(burnPath, 'hello-tool');
-		assert.equal(refused.status, 1);
-		assert.match(refused.stderr, /PATH is a burn-after-read link.*nothing was deleted/);
-		assert.equal(fake.stats.burns, before);
-		const ok = await both(path, 'hello-tool');
-		assert.equal(ok.status, 0, ok.stderr);
-		assert.equal(ok.stdout, 'hello\n');
-	});
+	);
 
-	await test('the command check follows the system rules for PATH', async () => {
+	await unixTest('the command check follows the system rules for PATH', async () => {
 		const { checkCommand } = await import('../src/run.js');
 		// Without PATH, the system folders are searched.
 		checkCommand('sh', {}, 'linux');
@@ -362,6 +367,12 @@ try {
 		mkdirSync(quoted);
 		writeFileSync(join(quoted, 'quoted-tool'), '', { mode: 0o755 });
 		checkCommand('quoted-tool', { PATH: quoted }, 'linux');
+		// `..` is taken from where a symlink points, not from its name.
+		const real = join(dir, 'real', 'deep');
+		mkdirSync(real, { recursive: true });
+		writeFileSync(join(dir, 'real', 'linked-tool'), '', { mode: 0o755 });
+		symlinkSync(real, join(dir, 'alias'));
+		checkCommand('linked-tool', { PATH: `${dir}/alias/..` }, 'linux');
 	});
 
 	// These run the Windows rules on any system. The real Windows spawn is not covered.

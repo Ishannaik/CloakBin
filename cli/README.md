@@ -201,7 +201,7 @@ Anyone with a link can read the paste, because the link holds the key. With a pa
 
 ### What it will not do
 
-- **Share credential files.** `share_file` refuses `.env` files, private keys, `.npmrc`, `.ssh`, `.aws` and similar, also through a symlink. `share_file` and `create_paste` refuse text that contains a known kind of credential, such as a private key or a GitHub token. The check cannot find every secret, so look at what you share. To share such a file yourself, run `cloakbin <file> --burn --expiry 1h`.
+- **Share credential files.** `share_file` refuses `.env` files, private keys, `.npmrc`, `.ssh`, `.aws` and similar, also through a symlink. `share_file` and `create_paste` refuse text that contains a known kind of credential, such as a private key or a GitHub token. The check cannot find every secret, so look at what you share. To share such a file yourself, run `cloakbin <file> --burn --expiry 1h`. On macOS and Windows, a program that already runs as you and swaps folders at the exact moment can get around the folder check.
 - **Read any file.** `share_file` reads only from the folder the server starts in and the temp folder. If a client starts it in your home folder, only the temp folder is allowed. Use `--dir <folder>` (repeatable) to choose the folders.
 - **Delete a burn-after-read paste by surprise.** `read_paste` refuses it until it is called again with `burn: true`.
 - **Open links to any server.** `read_paste` contacts only your configured server and cloakbin.com.
