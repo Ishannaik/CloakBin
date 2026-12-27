@@ -3,6 +3,7 @@
  * Run: node test/roundtrip.test.js
  */
 
+import { webcrypto } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {
 	encrypt,
@@ -118,7 +119,7 @@ async function run() {
 
 	await test('legacy format decrypt (no magic, no gunzip)', async () => {
 		// Build legacy: IV(12) || AES-GCM(plaintext)  — plaintext NOT gzipped
-		const crypto = globalThis.crypto;
+		const crypto = webcrypto;
 		const keyBytes = crypto.getRandomValues(new Uint8Array(32));
 		const iv = crypto.getRandomValues(new Uint8Array(12));
 		const key = await crypto.subtle.importKey(

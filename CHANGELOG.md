@@ -8,6 +8,19 @@ All notable changes to CloakBin are documented here. Format based on
 
 ### Added
 
+- CLI 0.4.0: `cloakbin mcp`, a local MCP server over stdio, so coding agents can share text or a file as
+  a private link and read a link. Encryption stays on your machine. It refuses credential files,
+  files outside the project and temp folders, and links to other servers, and reads a
+  burn-after-read paste only when told to. Needs Node 20; the other commands still run on
+  Node 18.
+- CLI: `cloakbin run --env NAME=<link> -- <command>` decrypts pastes into a command's environment
+  and hides their values in its output.
+- CLI fix: creating pastes and reading them works on Node 18. Versions up to 0.3.0 installed there
+  but failed, because Node 18 has no global `crypto`.
+- CLI: creating a paste on cloakbin.com sends `X-CloakBin-Client: <agent>/<cli|mcp>`, such as
+  `claude-code/mcp` or `person/cli`, to count how many pastes coding agents create. Both words
+  come from fixed lists. It is not sent for reads or to other servers. Turn it off with
+  `DO_NOT_TRACK=1` or `"track": false` in `config.json`.
 - CLI 0.3.0: `cloakbin report <link|id> [--reason <reason>]` opens the server's report form with the
   paste and the reason filled in. It removes the `#key` first and never sends a report itself;
   a person submits the form. `--json` prints the address for scripts. On a server without a
