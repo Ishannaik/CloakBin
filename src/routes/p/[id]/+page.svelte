@@ -677,6 +677,7 @@
 			<div class="flex items-center gap-1 sm:gap-2">
 				<button
 					onclick={copyToClipboard}
+					aria-label={copied ? 'Copied' : 'Copy paste content'}
 					class="h-9 sm:h-10 p-2 sm:px-3 rounded font-medium transition-all duration-150 flex items-center gap-2 {copied
 						? 'bg-green-500 hover:bg-green-400'
 						: 'bg-zinc-700 hover:bg-zinc-600'} text-zinc-100 active:scale-95"
@@ -709,6 +710,7 @@
 				</button>
 				<button
 					onclick={duplicatePaste}
+					aria-label="Duplicate paste"
 					title="{mod}+D"
 					class="h-9 sm:h-10 p-2 sm:px-3 bg-zinc-700 hover:bg-zinc-600 text-zinc-100 rounded font-medium transition-all duration-150 active:scale-95 flex items-center gap-2"
 				>
@@ -733,6 +735,7 @@
 				</button>
 				<button
 					onclick={copyShareUrl}
+					aria-label={shareCopied ? 'Share link copied' : 'Copy share link'}
 					title="{mod}+S"
 					class="h-9 sm:h-10 p-2 sm:px-3 rounded font-medium transition-all duration-150 flex items-center gap-2 {shareCopied
 						? 'bg-green-500 hover:bg-green-400'
@@ -748,6 +751,7 @@
 				</button>
 				<a
 					href="/"
+					aria-label="New paste"
 					class="h-9 sm:h-10 p-2 sm:px-3 bg-teal-500 text-zinc-900 rounded font-medium transition-all duration-150 hover:bg-teal-400 active:scale-95 flex items-center gap-2"
 				>
 					<Plus size={16} />
@@ -757,6 +761,8 @@
 				<div class="relative settings-dropdown">
 					<button
 						onclick={() => (showSettings = !showSettings)}
+						aria-label="Settings"
+						aria-expanded={showSettings}
 						class="p-2 bg-zinc-700 hover:bg-zinc-600 text-zinc-100 rounded font-medium transition-all duration-150 active:scale-95"
 						title="Settings"
 					>
