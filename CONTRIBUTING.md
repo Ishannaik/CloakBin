@@ -40,3 +40,11 @@ Fix anything it flags (`pnpm lint:fix` and `pnpm format` autofix most style issu
 4. Open a PR using the repo's PR template and link the issue it closes.
 
 That's it — no CLA, no separate style guide beyond what `pnpm lint`/`pnpm format` enforce.
+
+## Releasing the CLI
+
+The CLI in `cli/` is published to npm as `cloakbin` by `.github/workflows/publish-cli.yml`. It uses npm trusted publishing, so no npm token is stored anywhere.
+
+1. Bump `version` in `cli/package.json` (and `cli/package-lock.json`) in a PR.
+2. After it merges, tag main: `git tag cli-v<version> && git push origin cli-v<version>`.
+3. The workflow checks that the tag matches the version, runs the tests and publishes.
