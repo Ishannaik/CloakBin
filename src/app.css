@@ -66,6 +66,17 @@
 	--banner-height: 2.3125rem;
 }
 
+/* Visible keyboard focus on interactive controls */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[tabindex]:focus-visible {
+	outline: 2px solid var(--color-teal-400);
+	outline-offset: 2px;
+}
+
 body {
 	background-color: var(--color-bg);
 	color: var(--color-text);

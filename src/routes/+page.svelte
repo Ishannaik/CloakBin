@@ -692,6 +692,7 @@
 			<!-- Primary: New -->
 			<button
 				onclick={handleNewClick}
+				aria-label={newButtonSuccess ? 'Cleared' : 'New paste'}
 				title="{mod}+Shift+N"
 				class="h-9 sm:h-10 min-w-9 sm:min-w-0 px-2 sm:px-3 rounded font-medium transition-all duration-150 flex items-center justify-center gap-1.5 sm:gap-2 {newButtonSuccess
 					? 'bg-green-500 hover:bg-green-400'
@@ -712,6 +713,7 @@
 			<!-- Import -->
 			<button
 				onclick={() => (showImportModal = true)}
+				aria-label="Import a file"
 				title="Import a file"
 				class="p-2 sm:p-2.5 bg-zinc-700 hover:bg-zinc-600 text-zinc-100 rounded font-medium transition-all duration-150 active:scale-95 flex items-center gap-1.5"
 			>
@@ -739,6 +741,8 @@
 				<button
 					id="settings-button"
 					onclick={() => (showSettings = !showSettings)}
+					aria-label="Settings"
+					aria-expanded={showSettings}
 					class="p-2 sm:p-2.5 bg-zinc-700 hover:bg-zinc-600 text-zinc-100 rounded font-medium transition-all duration-150 active:scale-95"
 					title="Settings"
 				>
